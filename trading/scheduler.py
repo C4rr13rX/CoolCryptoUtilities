@@ -267,6 +267,7 @@ class HorizonSignal:
     expected_return: float
     zscore: float
     historical_mae: float = 0.0
+    clamped: bool = False
 
 
 @dataclass
@@ -1197,6 +1198,26 @@ class BusScheduler:
             )
             expected = best_long.expected_return * long_quality * weight
             expected -= fee_rate
+            try:
+                max_expected = float(
+                    os.getenv(
+                        "SCHEDULER_MAX_EXPECTED_RETURN",
+                        os.getenv("STRATEGY_MAX_EXPECTED_RETURN", "2.0"),
+                    )
+                    or 2.0
+                )
+            except (TypeError, ValueError):
+                max_expected = 2.0
+            signal_clamped = bool(getattr(best_long, "clamped", False)) or (
+                abs(float(best_long.expected_return)) >= 5.0 - 1e-9
+            )
+            expected_unbounded = (
+                (not math.isfinite(expected))
+                or signal_clamped
+                or expected > max_expected
+            )
+            if not math.isfinite(expected):
+                expected = 0.0
             risk_factor = min(1.0, max(expected - min_profit_floor, 0.0) * 5.0)
             allocation = base_allocation.get(state.symbol, 0.0) if base_allocation else 0.0
             effective_risk_budget = risk_budget * self._tier_risk_multiplier(tier)
@@ -1212,22 +1233,32 @@ class BusScheduler:
             # both reported and acted on, so the row in ``trading_ops`` can
             # never disagree with the decision it describes.
             confidence_abstains = _confidence_abstains(confidence, direction_prob)
+            failed_conjuncts = [
+                name for name, (got, need) in entry_conjuncts.items()
+                if (got <= need if name == "expected_vs_min_profit" else got < need)
+                and not (name == "confidence_vs_floor" and confidence_abstains)
+            ]
+            if expected_unbounded:
+                failed_conjuncts.append("expected_return_plausibility")
             entry_block = {
-                "failed": [
-                    name for name, (got, need) in entry_conjuncts.items()
-                    if (got <= need if name == "expected_vs_min_profit" else got < need)
-                    and not (name == "confidence_vs_floor" and confidence_abstains)
-                ],
+                "failed": failed_conjuncts,
                 "values": {k: {"got": round(v[0], 6), "need": round(v[1], 6)}
                            for k, v in entry_conjuncts.items()},
                 # Recorded whether or not it fired, so a census can tell a
                 # conjunct that abstained from one that was never reached.
                 "confidence_abstains": bool(confidence_abstains),
+                "expected_return_guard": (
+                    f"refused:{'clamped_overflow' if signal_clamped else 'exceeds_max_expected'}"
+                    if expected_unbounded
+                    else "pass"
+                ),
                 "horizon": str(best_long.label),
                 "fee_rate": round(float(fee_rate), 6),
             }
+            state.last_entry_block = entry_block
             if (
-                expected > min_profit_floor
+                not expected_unbounded
+                and expected > min_profit_floor
                 and direction_prob >= min_dir_prob
                 and (confidence_abstains or confidence >= min_confidence)
                 and (net_margin >= min_net_margin)
@@ -1589,13 +1620,24 @@ class BusScheduler:
             return state.cached_signals
         times = np.array([row[0] for row in state.samples], dtype=float)
         prices = np.array([row[1] for row in state.samples], dtype=float)
-        prices = np.nan_to_num(prices, nan=0.0, neginf=0.0, posinf=0.0)
-        if np.all(prices <= 0):
+        valid_mask = np.isfinite(times) & np.isfinite(prices) & (prices > 0)
+        if int(np.count_nonzero(valid_mask)) < 12:
             return []
+        times = times[valid_mask]
+        prices = prices[valid_mask]
         # Use the last 120 points (approx 2 hours if sampled ~1 min)
         window = min(120, len(prices))
         times = times[-window:]
         prices = prices[-window:]
+        if (os.getenv("SCHEDULER_SANITIZE_WINDOW", "1") or "1").strip().lower() in {"1", "true", "yes", "on"}:
+            try:
+                from trading.data_loader import sanitize_model_price_window
+
+                repaired_prices, _ = sanitize_model_price_window(prices.tolist())
+                if repaired_prices:
+                    prices = np.asarray(repaired_prices, dtype=float)
+            except Exception:
+                pass
         rel_minutes = (times - times[-1]) / 60.0
         rel_minutes = np.nan_to_num(rel_minutes, nan=0.0)
         safe_prices = np.clip(prices, a_min=1e-9, a_max=1e9)
@@ -1610,6 +1652,8 @@ class BusScheduler:
             slope = 0.0
             intercept = log_prices[-1]
         current_price = prices[-1]
+        if not math.isfinite(current_price) or current_price <= 0:
+            return []
         returns = np.diff(log_prices)
         returns = returns[np.isfinite(returns)]
         vol = float(np.std(returns)) if returns.size > 0 else 0.0
@@ -1619,13 +1663,20 @@ class BusScheduler:
         signals: List[HorizonSignal] = []
         for label, seconds in self.horizons:
             future_minutes = seconds / 60.0
-            predicted_log = intercept + slope * future_minutes
-            predicted_log = float(np.clip(predicted_log, -20.0, 20.0))
+            raw_predicted_log = intercept + slope * future_minutes
+            predicted_log = float(np.clip(raw_predicted_log, -20.0, 20.0))
             predicted_price = float(math.exp(predicted_log))
-            expected_return = (predicted_price - current_price) / max(current_price, 1e-9)
-            expected_return = float(np.clip(expected_return, -5.0, 5.0))
+            raw_expected_return = (predicted_price - current_price) / current_price
+            is_clamped = (
+                (not math.isfinite(raw_predicted_log))
+                or abs(raw_predicted_log) >= 20.0 - 1e-9
+                or (not math.isfinite(raw_expected_return))
+                or abs(raw_expected_return) >= 5.0 - 1e-9
+            )
+            expected_return = float(np.clip(raw_expected_return, -5.0, 5.0))
             if not math.isfinite(expected_return):
                 expected_return = 0.0
+                is_clamped = True
             # rough z-score relative to observed volatility scaled by horizon
             denom = max(abs(rel_minutes[0]), 1e-6)
             horizon_scale = max(future_minutes / denom, 1.0)
@@ -1643,6 +1694,7 @@ class BusScheduler:
                     expected_return=expected_return,
                     zscore=zscore,
                     historical_mae=self.accuracy.mae(label),
+                    clamped=is_clamped,
                 )
             )
         self._queue_predictions(state, signals)
@@ -1804,16 +1856,54 @@ class BusScheduler:
             return signals
         opportunity = self._opportunity_bias.get(symbol)
         if not opportunity:
-            return signals
+            return [
+                HorizonSignal(
+                    label=s.label,
+                    seconds=s.seconds,
+                    predicted_price=s.predicted_price,
+                    expected_return=s.expected_return,
+                    zscore=s.zscore,
+                    historical_mae=s.historical_mae,
+                    clamped=bool(getattr(s, "clamped", False)),
+                )
+                for s in signals
+            ]
         if time.time() - opportunity.timestamp > 1800:
             self._opportunity_bias.pop(symbol, None)
-            return signals
+            return list(signals)
         direction = 1.0 if opportunity.kind == "buy-low" else -1.0
         bias_strength = min(0.03, abs(opportunity.zscore) * 0.005)
+        adjusted: List[HorizonSignal] = []
         for signal in signals:
+            if getattr(signal, "clamped", False):
+                adjusted.append(
+                    HorizonSignal(
+                        label=signal.label,
+                        seconds=signal.seconds,
+                        predicted_price=signal.predicted_price,
+                        expected_return=signal.expected_return,
+                        zscore=signal.zscore,
+                        historical_mae=signal.historical_mae,
+                        clamped=True,
+                    )
+                )
+                continue
             horizon_scale = min(1.0, signal.seconds / (12 * 3600))  # emphasize <= 12h windows
-            signal.expected_return += direction * bias_strength * (0.5 + 0.5 * horizon_scale)
-        return signals
+            raw_biased = signal.expected_return + direction * bias_strength * (0.5 + 0.5 * horizon_scale)
+            hit_clamp = abs(raw_biased) >= 5.0 - 1e-9 or not math.isfinite(raw_biased)
+            biased = float(np.clip(raw_biased, -5.0, 5.0)) if math.isfinite(raw_biased) else 0.0
+            adjusted.append(
+                HorizonSignal(
+                    label=signal.label,
+                    seconds=signal.seconds,
+                    predicted_price=signal.predicted_price,
+                    expected_return=biased,
+                    zscore=signal.zscore,
+                    historical_mae=signal.historical_mae,
+                    clamped=hit_clamp,
+                )
+            )
+        return adjusted
 
     def _brain_candidate(
         self,

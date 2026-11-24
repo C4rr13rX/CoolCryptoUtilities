@@ -744,6 +744,15 @@ GATE_TESTS = (
     # while the specification for the money path was failing. That is the exact
     # blindness this list exists to remove. Jet, pass 2.
     "test_money_button_dip_live_gate.py",
+    # [5cd3dd65] REST polls that dispatch live consensus ticks must reset feed
+    # backoff to its 5.0s floor, while zero-tick polls still ratchet to 300s.
+    "test_rest_poll_resets_feed_backoff.py",
+    # [6943a445] Cross-regime & clamped-overflow expected_return forecasts must
+    # be refused rather than clamped into maximum-size entries.
+    "test_expected_return_unbounded_refusal.py",
+    # [75391f05] Discovery security HTTP checks must never hold a SQLite write
+    # transaction on storage/trading_cache.db, and transient locks retry cleanly.
+    "test_discovery_sqlite_lock_free.py",
 )
 
 

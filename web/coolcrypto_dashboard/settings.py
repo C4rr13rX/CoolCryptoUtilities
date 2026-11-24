@@ -206,6 +206,11 @@ else:
             ),
             "OPTIONS": {
                 "timeout": 30,
+                # BEGIN IMMEDIATE prevents SQLITE_BUSY_SNAPSHOT instant failures when
+                # get_or_create() reads first and then inserts while TradingDatabase
+                # (db.py) is concurrently committing to storage/trading_cache.db [75391f05].
+                "transaction_mode": "IMMEDIATE",
+                "init_command": "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=30000;",
             },
         }
     }

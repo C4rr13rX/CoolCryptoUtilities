@@ -2495,6 +2495,42 @@ class TradingBot:
             self._lattice_last_exit = f"exception:{type(exc).__name__}"
             return None
 
+    @staticmethod
+    def _expected_return_refusal(directive: Optional["TradeDirective"]) -> Optional[str]:
+        """Refuse non-finite or unbounded entry expected_return forecasts [6943a445].
+
+        Every legitimate producer is bounded well below ``BOT_MAX_EXPECTED_RETURN``
+        (default 2.0 = +200%, matching ``STRATEGY_MAX_EXPECTED_RETURN``). Values
+        above that ceiling come from cross-contract regime contamination (e.g.
+        CLANKER-USDC 12,551,318.65) or ``tf_forecast``'s +5.0 log-fit overflow
+        multiplied by quality*weight (2.8145..4.5586). Clamping would turn
+        garbage into a maximum-sized entry that clears every downstream fee gate,
+        so the directive is refused instead.
+        """
+        if directive is None or getattr(directive, "action", "") != "enter":
+            return None
+        try:
+            er = float(getattr(directive, "expected_return", 0.0))
+        except (TypeError, ValueError):
+            return "non_numeric"
+        if not math.isfinite(er):
+            return "non_finite"
+        if er <= 0.0:
+            return "non_positive"
+        try:
+            max_er = float(
+                os.getenv(
+                    "BOT_MAX_EXPECTED_RETURN",
+                    os.getenv("STRATEGY_MAX_EXPECTED_RETURN", "2.0"),
+                )
+                or 2.0
+            )
+        except (TypeError, ValueError):
+            max_er = 2.0
+        if er > max_er:
+            return f"exceeds_max_expected:{er:.6g}>{max_er:.6g}"
+        return None
+
     def _lattice_enabled(self) -> bool:
         return (os.getenv("LATTICE_GATE_ENABLED", "1") or "0").lower() in {
             "1", "true", "yes", "on"}
@@ -9188,6 +9224,38 @@ class TradingBot:
                             "symbol": symbol,
                             "reason": "a_stop_cannot_bind_on_this_feed",
                             "detail": stop_refusal,
+                            "strategy_id": str(getattr(directive, "strategy_id", "") or ""),
+                        },
+                    )
+                except Exception:
+                    pass
+                return decision
+
+            er_refusal = self._expected_return_refusal(directive)
+            decision["expected_return_guard"] = (
+                f"refused:{er_refusal}" if er_refusal else "pass"
+            )
+            if er_refusal:
+                decision.update(
+                    {
+                        "action": "hold",
+                        "status": "entry-refused-expected-return",
+                        "reason": f"expected_return:{er_refusal}",
+                    }
+                )
+                try:
+                    self.db.log_trade(
+                        wallet="live" if self.live_trading_enabled else "ghost",
+                        chain=chain_name,
+                        symbol=symbol,
+                        action="hold",
+                        status="entry-refused-expected-return",
+                        details={
+                            "symbol": symbol,
+                            "reason": "expected_return_unbounded",
+                            "detail": er_refusal,
+                            "expected_return_guard": decision["expected_return_guard"],
+                            "expected_return": getattr(directive, "expected_return", None),
                             "strategy_id": str(getattr(directive, "strategy_id", "") or ""),
                         },
                     )

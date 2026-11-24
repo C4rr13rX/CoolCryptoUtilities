@@ -77,19 +77,20 @@ _FORECAST_CLAMP = 5.0
 
 
 def _is_clamped(predicted: float) -> bool:
-    """Did this forecast hit the clamp rather than predict anything?
+    """Did this forecast hit or exceed the clamp rather than predict anything?
 
     The forecast is exp(intercept + slope * future_minutes) fitted on log
     price, so it compounds with the horizon. A slope of 0.05% per minute --
     ordinary noise on a thin token -- extrapolates to +7000% over three days
-    and is cut to exactly 5.0. Observed in production 2026-09-04 16:42 as
-    "BASECAT-USDC@3d +500.0%".
+    and is cut to 5.0 (or nudged past 5.0 if an additive bias was applied).
+    Observed in production 2026-09-04 16:42 as "BASECAT-USDC@3d +500.0%".
 
     This is NOT a size test. A large forecast is allowed to be large; the
-    system should act on a genuine 300% opportunity. What is refused is the
-    specific value that means the arithmetic ran off the end.
+    system should act on a genuine 300% opportunity. What is refused is any
+    non-finite value or any value at/beyond the truncation boundary.
     """
-    return abs(abs(float(predicted)) - _FORECAST_CLAMP) < 1e-9
+    val = float(predicted)
+    return (not math.isfinite(val)) or abs(val) >= _FORECAST_CLAMP - 1e-9
 
 
 def _require_proven_horizon() -> bool:

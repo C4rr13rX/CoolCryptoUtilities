@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import logging
 import os
+import random
+import time
 from datetime import datetime, timezone
-from typing import Iterable, List, Optional
+from typing import Callable, Iterable, List, Optional, TypeVar
 
-from django.db import transaction
+from django.db import OperationalError, close_old_connections, connection, transaction
 
 from discovery.models import (
     DiscoveredToken,
@@ -18,6 +20,39 @@ from services.discovery.trending_fetcher import TrendingToken, fetch_trending_to
 
 
 logger = logging.getLogger(__name__)
+
+
+_T = TypeVar("_T")
+
+
+def _run_db_write_with_retry(fn: Callable[[], _T], *, max_attempts: int = 4) -> _T:
+    """Execute a pure-DB discovery write with IMMEDIATE locking and lock retry [75391f05].
+
+    ``storage/trading_cache.db`` is shared with ``TradingDatabase`` (``db.py``).
+    Running external HTTP security checks outside ``transaction.atomic()`` avoids
+    holding the single SQLite WAL writer lock across network I/O, and retrying
+    transient ``database is locked`` errors prevents dropping discovery audit rows.
+    """
+    last_exc: Optional[OperationalError] = None
+    for attempt in range(max(1, max_attempts)):
+        try:
+            close_old_connections()
+            if connection.vendor == "sqlite" and not connection.in_atomic_block:
+                connection.ensure_connection()
+                with connection.cursor() as cur:
+                    cur.execute("PRAGMA busy_timeout=30000;")
+            with transaction.atomic():
+                return fn()
+        except OperationalError as exc:
+            msg = str(exc).lower()
+            if "locked" not in msg and "busy" not in msg:
+                raise
+            last_exc = exc
+            if attempt + 1 >= max_attempts:
+                raise
+            time.sleep(0.05 * (2 ** attempt) + random.uniform(0.0, 0.03))
+    assert last_exc is not None
+    raise last_exc
 
 
 class DiscoveryCoordinator:
@@ -118,40 +153,15 @@ class DiscoveryCoordinator:
         except Exception as exc:  # pragma: no cover - defensive
             logger.warning("[discovery] could not update stream watchlist: %s", exc)
 
-    @transaction.atomic
     def _process_token(self, trending: TrendingToken) -> DiscoveredToken:
         symbol = trending.symbol.upper()
         chain = trending.chain.lower() if trending.chain else None
-        token, _ = DiscoveredToken.objects.get_or_create(
-            symbol=symbol,
-            defaults={"chain": chain or "unknown"},
-        )
 
-        DiscoveryEvent.objects.create(
-            symbol=symbol,
-            chain=chain,
-            source=trending.dex_id,
-            bull_score=trending.price_change_1h,
-            bear_score=trending.price_change_24h,
-            liquidity_usd=trending.liquidity_usd,
-            volume_24h=trending.volume_24h_usd,
-            price_change_24h=trending.price_change_24h,
-            metadata={
-                "pair_address": trending.pair_address,
-                "metadata": trending.metadata,
-            },
-        )
-
+        # Run external HTTP/security screening BEFORE opening any SQLite transaction
+        # so GoPlus network latency never holds a write lock on storage/trading_cache.db [75391f05].
         reports: List[str] = []
         goplus_report = goplus_token_security(trending.pair_address, chain or "unknown")
         if goplus_report:
-            HoneypotCheck.objects.create(
-                symbol=symbol,
-                chain=chain,
-                verdict=goplus_report.verdict,
-                confidence=goplus_report.confidence,
-                details=goplus_report.details,
-            )
             reports.append(goplus_report.verdict)
 
         heuristic_report = heuristic_screen(
@@ -160,47 +170,79 @@ class DiscoveryCoordinator:
             liquidity_usd=trending.liquidity_usd,
             price_change_24h=trending.price_change_24h,
         )
-        HoneypotCheck.objects.create(
-            symbol=symbol,
-            chain=chain,
-            verdict=heuristic_report.verdict,
-            confidence=heuristic_report.confidence,
-            details=heuristic_report.details,
-        )
         reports.append(heuristic_report.verdict)
 
         verdict = "honeypot" if "honeypot" in reports else "validated"
         status = verdict if verdict == "honeypot" else "validated"
-        token_metadata = dict(token.metadata or {})
-        token_metadata["trending"] = {
-            "dex_id": trending.dex_id,
-            "pair_address": trending.pair_address,
-            "price_usd": trending.price_usd,
-            "volume_24h_usd": trending.volume_24h_usd,
-            "liquidity_usd": trending.liquidity_usd,
-            "price_change_24h": trending.price_change_24h,
-        }
-        if goplus_report:
-            token_metadata.setdefault("security_reports", {})["goplus"] = goplus_report.details
-        token_metadata.setdefault("security_reports", {})["heuristic"] = heuristic_report.details
 
-        probe = None
-        if status == "validated":
-            probe = self._run_swap_probe(token, trending)
-            if probe:
-                token_metadata["last_probe"] = {
-                    "success": probe.success,
-                    "failure_reason": probe.failure_reason,
-                    "metadata": probe.metadata,
-                    "created_at": probe.created_at.isoformat(),
-                }
+        def _persist() -> DiscoveredToken:
+            token, _ = DiscoveredToken.objects.get_or_create(
+                symbol=symbol,
+                defaults={"chain": chain or "unknown"},
+            )
 
-        token.status = status
-        token.metadata = token_metadata
-        token.last_updated = datetime.now(timezone.utc)
-        token.save(update_fields=["status", "last_updated", "metadata"])
+            DiscoveryEvent.objects.create(
+                symbol=symbol,
+                chain=chain,
+                source=trending.dex_id,
+                bull_score=trending.price_change_1h,
+                bear_score=trending.price_change_24h,
+                liquidity_usd=trending.liquidity_usd,
+                volume_24h=trending.volume_24h_usd,
+                price_change_24h=trending.price_change_24h,
+                metadata={
+                    "pair_address": trending.pair_address,
+                    "metadata": trending.metadata,
+                },
+            )
 
-        return token
+            if goplus_report:
+                HoneypotCheck.objects.create(
+                    symbol=symbol,
+                    chain=chain,
+                    verdict=goplus_report.verdict,
+                    confidence=goplus_report.confidence,
+                    details=goplus_report.details,
+                )
+
+            HoneypotCheck.objects.create(
+                symbol=symbol,
+                chain=chain,
+                verdict=heuristic_report.verdict,
+                confidence=heuristic_report.confidence,
+                details=heuristic_report.details,
+            )
+
+            token_metadata = dict(token.metadata or {})
+            token_metadata["trending"] = {
+                "dex_id": trending.dex_id,
+                "pair_address": trending.pair_address,
+                "price_usd": trending.price_usd,
+                "volume_24h_usd": trending.volume_24h_usd,
+                "liquidity_usd": trending.liquidity_usd,
+                "price_change_24h": trending.price_change_24h,
+            }
+            if goplus_report:
+                token_metadata.setdefault("security_reports", {})["goplus"] = goplus_report.details
+            token_metadata.setdefault("security_reports", {})["heuristic"] = heuristic_report.details
+
+            if status == "validated":
+                probe = self._run_swap_probe(token, trending)
+                if probe:
+                    token_metadata["last_probe"] = {
+                        "success": probe.success,
+                        "failure_reason": probe.failure_reason,
+                        "metadata": probe.metadata,
+                        "created_at": probe.created_at.isoformat(),
+                    }
+
+            token.status = status
+            token.metadata = token_metadata
+            token.last_updated = datetime.now(timezone.utc)
+            token.save(update_fields=["status", "last_updated", "metadata"])
+            return token
+
+        return _run_db_write_with_retry(_persist)
 
     def _run_swap_probe(self, token: DiscoveredToken, trending: TrendingToken) -> Optional[SwapProbe]:
         chain = token.chain

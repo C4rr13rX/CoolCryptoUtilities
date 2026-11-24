@@ -885,6 +885,8 @@ class MarketDataStream:
                         "template": bool(self._template),
                         "subscribe": bool(self.subscribe_template),
                         "ws_disabled": self._ws_disabled,
+                        "backoff": round(backoff, 2),
+                        "consensus_timeout": round(self.consensus_timeout, 2),
                     },
                 )
                 now = time.time()
@@ -927,10 +929,10 @@ class MarketDataStream:
                                 },
                             )
                             self._last_network_outage_log = now
-                        await self._poll_rest_data(max(backoff, self.consensus_timeout))
+                        polled_ticks = int(await self._poll_rest_data(max(backoff, self.consensus_timeout)) or 0)
                         await self._refresh_reference_price()
                         await asyncio.sleep(self._cooldown_sleep_interval(now))
-                        backoff = min(backoff * 1.2, 300.0)
+                        backoff = 5.0 if polled_ticks > 0 else min(backoff * 1.2, 300.0)
                         continue
                 if self._rest_only_active(now):
                     if now - self._last_rest_only_log >= 30.0:
@@ -948,24 +950,25 @@ class MarketDataStream:
                             },
                         )
                         self._last_rest_only_log = now
-                    await self._poll_rest_data(max(backoff, self.consensus_timeout))
+                    polled_ticks = int(await self._poll_rest_data(max(backoff, self.consensus_timeout)) or 0)
                     await self._refresh_reference_price()
                     await asyncio.sleep(self._cooldown_sleep_interval(now))
-                    backoff = min(backoff * 1.2, 300.0)
+                    backoff = 5.0 if polled_ticks > 0 else min(backoff * 1.2, 300.0)
                     continue
                 if self._ws_disabled:
                     self.url = None
                     self._warn_websocket_unavailable()
-                    await self._poll_rest_data(max(backoff, self.consensus_timeout))
+                    polled_ticks = int(await self._poll_rest_data(max(backoff, self.consensus_timeout)) or 0)
                     await self._refresh_reference_price()
-                    backoff = min(backoff * 1.2, 300.0)
+                    backoff = 5.0 if polled_ticks > 0 else min(backoff * 1.2, 300.0)
                     continue
                 if self._onchain_listener and self._onchain_listener.available and not self.url:
                     await asyncio.sleep(1.0)
                     continue
                 if not self.url:
                     self._warn_websocket_unavailable()
-                    await self._poll_rest_data(max(backoff, self.consensus_timeout))
+                    polled_ticks = int(await self._poll_rest_data(max(backoff, self.consensus_timeout)) or 0)
+                    backoff = 5.0 if polled_ticks > 0 else min(backoff * 1.2, 300.0)
                     if self._template:
                         symbol_lower = self.symbol.lower().replace("/", "-")
                         try:
@@ -1120,16 +1123,17 @@ class MarketDataStream:
                     elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                         break
 
-    async def _poll_rest_data(self, duration: float) -> None:
+    async def _poll_rest_data(self, duration: float) -> int:
         if self._http_session is None:
-            return
+            return 0
         if self._offline_only:
             await self._dispatch_offline_snapshot()
             sleep_for = max(self._offline_sample_interval, self._cooldown_sleep_interval(time.time()))
             await asyncio.sleep(sleep_for)
-            return
+            return 0
         base, quote = self._rest_base, self._rest_quote
         end_time = time.time() + max(duration, self.rest_poll_interval)
+        ticks_produced = 0
         while not self._stop_event.is_set() and time.time() < end_time:
             dispatched = False
             now = time.time()
@@ -1313,6 +1317,7 @@ class MarketDataStream:
                     }
                     await self._dispatch(sample)
                     dispatched = True
+                    ticks_produced += 1
                     break
                 if dispatched:
                     break
@@ -1342,6 +1347,11 @@ class MarketDataStream:
             if remaining <= 0:
                 break
             await asyncio.sleep(min(self.rest_poll_interval, remaining))
+        self._debug(
+            "rest_poll_done",
+            extra={"duration": round(duration, 2), "ticks_produced": ticks_produced},
+        )
+        return ticks_produced
 
     async def _dispatch_offline_snapshot(self) -> None:
         """
