@@ -11,6 +11,18 @@ from services.wallet_state import load_wallet_state
 
 _refresh_lock = threading.Lock()
 _refresh_last_attempt = 0.0
+_USD_STABLE_SYMBOLS = frozenset({
+    "USDC", "USDT", "DAI", "USDBC", "USDC.E", "BUSD", "TUSD", "FDUSD",
+})
+
+
+def effective_token_usd(symbol: Any, quantity: float, raw_usd: float) -> float:
+    """Reconcile USD stablecoin value when cached usd_amount is zero or frozen from an older balance."""
+    sym = str(symbol or "").strip().upper()
+    if sym in _USD_STABLE_SYMBOLS and quantity > 0.0:
+        if raw_usd <= 0.0 or abs(raw_usd - quantity) / quantity > 0.05:
+            return float(quantity)
+    return max(0.0, float(raw_usd))
 
 
 def _epoch(value: Any) -> float:
@@ -88,6 +100,7 @@ def _prefer_fresher_db_balances(
             usd = float(row.get("usd_amount") or 0.0)
         except (TypeError, ValueError):
             usd = 0.0
+        usd = effective_token_usd(row.get("symbol"), quantity, usd)
         # `fetch_balances_flat` does not select the raw `ts` column, so date
         # the row from `updated_at` -- using ts here silently produced 0 for
         # every row, which made the table look infinitely old and handed the
@@ -214,6 +227,7 @@ def reconciled_wallet_snapshot(wallet_alias: str = "guardian") -> Dict[str, Any]
             quantity = 0.0
         if quantity <= 0.0:
             continue
+        usd = effective_token_usd(raw.get("symbol"), quantity, usd)
         cached_total += usd
         balances.append({
             "wallet": snapshot.get("wallet") or wallet_alias,

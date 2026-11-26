@@ -108,7 +108,10 @@ def wallet_snapshot() -> Dict[str, Any]:
     """
     out: Dict[str, Any] = {}
     try:
-        from services.wallet_reconciliation import reconciled_wallet_snapshot
+        from services.wallet_reconciliation import (
+            effective_token_usd,
+            reconciled_wallet_snapshot,
+        )
 
         data = reconciled_wallet_snapshot() or {}
         out["total_usd"] = float(data.get("total_usd") or 0.0)
@@ -121,22 +124,29 @@ def wallet_snapshot() -> Dict[str, Any]:
         out["fresh"] = bool(data.get("fresh"))
 
         stable = 0.0
-        holdings = {}
+        holdings: Dict[str, Dict[str, Any]] = {}
         for row in (data.get("balances") or []):
             if not isinstance(row, dict):
                 continue
             symbol = str(row.get("symbol") or "").upper()
+            chain = str(row.get("chain") or "").lower()
             try:
                 usd = float(row.get("usd_amount") or 0.0)
                 qty = float(row.get("quantity") or 0.0)
             except (TypeError, ValueError):
                 continue
-            if symbol in {"USDC", "USDT", "DAI", "USDBC"}:
+            if qty <= 0:
+                continue
+            usd = effective_token_usd(symbol, qty, usd)
+            if symbol in {"USDC", "USDT", "DAI", "USDBC", "USDC.E"}:
                 # For a stable, quantity IS the dollar value and it is the
                 # field that tracks the chain; usd_amount goes stale.
                 stable += qty
-            if qty > 0:
-                holdings[symbol] = {"qty": qty, "usd": usd}
+            bucket = holdings.setdefault(symbol, {"qty": 0.0, "usd": 0.0, "chains": {}})
+            bucket["qty"] += qty
+            bucket["usd"] += usd
+            if chain:
+                bucket["chains"][chain] = round(bucket["chains"].get(chain, 0.0) + qty, 12)
         out["stable_usd"] = round(stable, 6)
         out["holdings"] = holdings
     except Exception as exc:  # noqa: BLE001

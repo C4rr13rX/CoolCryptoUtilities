@@ -10,7 +10,7 @@ import time
 from typing import Any, Dict, List
 from xml.sax.saxutils import escape as xml_escape
 
-from django.db.models import Avg, Count, Max, Sum
+from django.db.models import Avg, Count, Max, Q, Sum
 from django.http import HttpRequest, HttpResponse
 from django.utils import timezone
 from django.views import View
@@ -266,7 +266,11 @@ class AgentResearchStatusView(BaseAgentResearchAPIView):
         vault_cfg = ProfitVaultConfig.load()
 
         agents = AgentProfile.objects.all().order_by("system_role_tag", "name")
-        graduated_strategies = LiveGraduatedStrategy.objects.all().order_by("-commissioned_at")
+        all_graduated = LiveGraduatedStrategy.objects.all()
+        graduated_strategies = all_graduated.exclude(
+            Q(strategy_id__startswith="discovered_edgeforge_") | Q(strategy_id__contains="_sess_")
+        ).order_by("-commissioned_at")
+        legacy_flood_excluded = max(0, all_graduated.count() - graduated_strategies.count())
         recent_sessions = GhostTradingSession.objects.all().order_by("-created_at")[:10]
         recent_arbitrage = ArbitrageOpportunity.objects.filter(is_profitable_after_fees=True).order_by("-net_edge_pct")[:8]
         settlement_wallets = ChainSettlementWallet.objects.all().order_by("chain")
@@ -311,6 +315,7 @@ class AgentResearchStatusView(BaseAgentResearchAPIView):
                 "ghost_sessions_count": GhostTradingSession.objects.count(),
                 "graduated_live_count": graduated_strategies.count(),
                 "live_active_count": graduated_strategies.filter(live_status=LiveGraduatedStrategy.Status.ACTIVE).count(),
+                "legacy_flood_excluded_count": legacy_flood_excluded,
                 "settlement_wallets_count": settlement_wallets.count(),
                 "lineage_nodes_count": lineage_nodes.count(),
                 "agent_trades_count": AgentTradeRecord.objects.count(),
@@ -497,7 +502,9 @@ class GraduatedStrategiesView(BaseAgentResearchAPIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request: Request, *args, **kwargs) -> Response:
-        qs = LiveGraduatedStrategy.objects.all().order_by("-commissioned_at")
+        qs = LiveGraduatedStrategy.objects.exclude(
+            Q(strategy_id__startswith="discovered_edgeforge_") | Q(strategy_id__contains="_sess_")
+        ).order_by("-commissioned_at")
         return Response({
             "count": qs.count(),
             "results": [_graduated_dict(g) for g in qs],

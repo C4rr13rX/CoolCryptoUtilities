@@ -1126,16 +1126,19 @@ class TradingDatabase:
         with self._cursor() as cur:
             cur.execute(
                 """
-                SELECT COUNT(*) AS closed,
-                       COALESCE(SUM(gross_profit), 0.0) AS gross_profit,
-                       COALESCE(SUM(net_profit), 0.0) AS net_profit,
-                       COALESCE(SUM(checkpoint), 0.0) AS checkpoint,
-                       COALESCE(SUM(fee_cost), 0.0) AS fees,
-                       COALESCE(SUM(CASE WHEN net_profit > 0 THEN 1 ELSE 0 END), 0) AS profitable,
-                       COALESCE(SUM(CASE WHEN net_profit <= 0 THEN 1 ELSE 0 END), 0) AS unprofitable,
-                       MAX(ts) AS updated_at
+                SELECT COALESCE(SUM(CASE WHEN status='closed' THEN 1 ELSE 0 END), 0) AS closed,
+                       COALESCE(SUM(CASE WHEN status='annulled' THEN 1 ELSE 0 END), 0) AS annulled,
+                       COALESCE(SUM(CASE WHEN status='closed' THEN entry_price * quantity ELSE 0.0 END), 0.0) AS entry_turnover_usd,
+                       COALESCE(SUM(CASE WHEN status='closed' THEN exit_price * quantity ELSE 0.0 END), 0.0) AS exit_turnover_usd,
+                       COALESCE(SUM(CASE WHEN status='closed' THEN gross_profit ELSE 0.0 END), 0.0) AS gross_profit,
+                       COALESCE(SUM(CASE WHEN status='closed' THEN net_profit ELSE 0.0 END), 0.0) AS net_profit,
+                       COALESCE(SUM(CASE WHEN status='closed' THEN checkpoint ELSE 0.0 END), 0.0) AS checkpoint,
+                       COALESCE(SUM(CASE WHEN status='closed' THEN fee_cost ELSE 0.0 END), 0.0) AS fees,
+                       COALESCE(SUM(CASE WHEN status='closed' AND net_profit > 0 THEN 1 ELSE 0 END), 0) AS profitable,
+                       COALESCE(SUM(CASE WHEN status='closed' AND net_profit <= 0 THEN 1 ELSE 0 END), 0) AS unprofitable,
+                       MAX(CASE WHEN status='closed' THEN ts ELSE NULL END) AS updated_at
                 FROM trade_outcomes
-                WHERE wallet=? AND status='closed'
+                WHERE wallet=?
                 """,
                 (str(wallet),),
             )
@@ -1144,10 +1147,16 @@ class TradingDatabase:
         closed = int(payload.get("closed") or 0)
         profitable = int(payload.get("profitable") or 0)
         fees = float(payload.get("fees") or 0.0)
+        entry_turnover = float(payload.get("entry_turnover_usd") or 0.0)
+        exit_turnover = float(payload.get("exit_turnover_usd") or 0.0)
         return {
             "closed": closed,
+            "annulled": int(payload.get("annulled") or 0),
             "profitable": profitable,
             "unprofitable": int(payload.get("unprofitable") or 0),
+            "entry_turnover_usd": entry_turnover,
+            "exit_turnover_usd": exit_turnover,
+            "turnover_usd": entry_turnover + exit_turnover,
             "gross_profit": float(payload.get("gross_profit") or 0.0),
             "fee_cost": fees,
             "fees": fees,
@@ -1156,6 +1165,34 @@ class TradingDatabase:
             "win_rate": profitable / closed if closed else 0.0,
             "updated_at": payload.get("updated_at"),
         }
+
+    def latest_market_prices(self, symbols: Iterable[str]) -> Dict[str, float]:
+        wanted = sorted({str(s or "").strip().upper() for s in symbols if str(s or "").strip()})
+        if not wanted:
+            return {}
+        out: Dict[str, float] = {}
+        with self._cursor() as cur:
+            for sym in wanted:
+                cur.execute(
+                    "SELECT price FROM market_stream WHERE symbol=? ORDER BY ts DESC LIMIT 1",
+                    (sym,),
+                )
+                row = cur.fetchone()
+                if row is not None:
+                    val = row["price"] if hasattr(row, "keys") and "price" in row.keys() else row[0]
+                    try:
+                        px = float(val or 0.0)
+                    except (TypeError, ValueError):
+                        px = 0.0
+                    if math.isfinite(px) and px > 0.0:
+                        out[sym] = px
+        return out
+
+    def settled_live_outcome_summary(self) -> Dict[str, Any]:
+        from services.trading_accounting import summarize_settled_live_cursor
+
+        with self._cursor() as cur:
+            return summarize_settled_live_cursor(cur)
 
     # ------------------------------------------------------------------
     # Balance operations
