@@ -341,71 +341,136 @@ def theorem_summary(report: Dict[str, Any]) -> List[str]:
 # ------------------------------------------------------------ trade rows --
 
 def trades_with_features(since_sec: float = 86400 * 7) -> List[Dict[str, Any]]:
-    """Closed trades, each carrying the features a theorem can test.
-
-    Built by pairing entries with their exits, because the features that
-    matter -- how long it was held, how volatile the symbol was -- only exist
-    across the pair. An exit alone knows its return and nothing about how it
-    got there.
-    """
+    """Closed trades from ``trade_outcomes`` carrying verified fractional returns and USD notional."""
     import json as _json
+    import os as _os
     import sqlite3 as _sqlite3
     import time as _time
     from pathlib import Path as _Path
 
     root = _Path(__file__).resolve().parents[2]
+    db_file = _Path(_os.getenv("TRADING_DB_PATH") or (root / "storage" / "trading_cache.db"))
     out: List[Dict[str, Any]] = []
+    if not db_file.exists():
+        return out
+    conn = None
     try:
-        conn = _sqlite3.connect(
-            f"file:{root / 'storage' / 'trading_cache.db'}?mode=ro", uri=True)
+        conn = _sqlite3.connect(f"file:{db_file.as_posix()}?mode=ro", uri=True)
         cutoff = _time.time() - since_sec
+        hours = max(1.0, since_sec / 3600.0)
 
-        # Tick density per symbol, so the dense-feed claim can be tested.
-        density = {}
-        for symbol, count in conn.execute(
-                "SELECT symbol, COUNT(*) FROM market_stream WHERE ts > ? "
-                "GROUP BY symbol", (cutoff,)):
-            density[str(symbol)] = int(count or 0)
+        density: Dict[str, int] = {}
+        try:
+            for symbol, count in conn.execute(
+                "SELECT symbol, COUNT(*) FROM market_stream WHERE ts > ? GROUP BY symbol",
+                (cutoff,),
+            ):
+                density[str(symbol)] = int(count or 0)
+        except Exception:
+            pass
 
-        open_at: Dict[str, Dict[str, Any]] = {}
-        for ts, symbol, status, details in conn.execute(
-                "SELECT ts, symbol, status, details FROM trading_ops "
-                "WHERE ts > ? AND (status LIKE '%-entry' OR status LIKE '%-exit') "
-                "ORDER BY ts", (cutoff,)):
-            symbol = str(symbol or "")
+        has_outcomes = bool(
+            conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trade_outcomes'").fetchone()
+        )
+        if has_outcomes:
+            verified_oids: Optional[set[str]] = None
+            verified_tids: Optional[set[str]] = None
+            entry_ts_by_tid: Dict[str, float] = {}
             try:
-                payload = _json.loads(details) if details else {}
+                if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trading_ops'").fetchone():
+                    verified_oids = set()
+                    verified_tids = set()
+                    for (op_det,) in conn.execute("SELECT details FROM trading_ops WHERE status='live-exit'"):
+                        try:
+                            d = _json.loads(op_det) if op_det else {}
+                        except Exception:
+                            continue
+                        if isinstance(d, dict):
+                            txh = str(d.get("tx_hash") or "").strip()
+                            if len(txh) == 66 and txh.startswith("0x"):
+                                if d.get("outcome_id"):
+                                    verified_oids.add(str(d["outcome_id"]))
+                                if d.get("trade_id"):
+                                    verified_tids.add(str(d["trade_id"]))
+                    for ets, edet in conn.execute(
+                        "SELECT ts, details FROM trading_ops "
+                        "WHERE ts > ? AND status IN ('ghost-entry', 'live-entry') "
+                        "AND COALESCE(details, '') NOT LIKE '%tid_ghost_grad_%'",
+                        (cutoff - 86400 * 7,),
+                    ):
+                        try:
+                            ed = _json.loads(edet) if edet else {}
+                        except Exception:
+                            continue
+                        if isinstance(ed, dict) and ed.get("trade_id"):
+                            entry_ts_by_tid[str(ed["trade_id"])] = float(ets or 0.0)
             except Exception:
-                payload = {}
+                verified_oids = None
+                verified_tids = None
 
-            if str(status).endswith("-entry"):
-                open_at[symbol] = {"ts": float(ts or 0.0), "payload": payload}
-                continue
+            conn.row_factory = _sqlite3.Row
+            for row in conn.execute(
+                "SELECT outcome_id, trade_id, ts, wallet, symbol, entry_price, quantity, net_profit, details "
+                "FROM trade_outcomes WHERE status='closed' AND ts > ? ORDER BY ts",
+                (cutoff,),
+            ):
+                try:
+                    det = _json.loads(row["details"]) if row["details"] else {}
+                except Exception:
+                    det = {}
+                if not isinstance(det, dict):
+                    det = {}
+                if str(det.get("annulled") or "").lower() in ("1", "true", "yes"):
+                    continue
+                is_live = str(row["wallet"] or "").lower() == "live"
+                oid_s = str(row["outcome_id"] or "")
+                tid_s = str(row["trade_id"] or "")
+                if is_live and verified_oids is not None:
+                    dtx = str(det.get("tx_hash") or det.get("exit_tx_hash") or "").strip()
+                    if not (
+                        (len(dtx) == 66 and dtx.startswith("0x"))
+                        or oid_s in verified_oids
+                        or (verified_tids is not None and tid_s in verified_tids)
+                    ):
+                        continue
+                epx = float(row["entry_price"] or 0.0)
+                qty = float(row["quantity"] or 0.0)
+                notional = epx * qty
+                if notional <= 0.01:
+                    continue
+                ret = float(row["net_profit"] or 0.0) / notional
+                if ret != ret or ret in (float("inf"), float("-inf")):
+                    continue
+                ts_f = float(row["ts"] or 0.0)
+                ets_raw = det.get("entry_ts")
+                hold_sec: Optional[float] = None
+                if ets_raw is not None:
+                    try:
+                        hold_sec = max(0.0, ts_f - float(ets_raw))
+                    except (TypeError, ValueError):
+                        hold_sec = None
+                elif det.get("age_sec") is not None:
+                    try:
+                        hold_sec = max(0.0, float(det["age_sec"]))
+                    except (TypeError, ValueError):
+                        hold_sec = None
+                elif tid_s in entry_ts_by_tid:
+                    hold_sec = max(0.0, ts_f - entry_ts_by_tid[tid_s])
 
-            opened = open_at.pop(symbol, None)
-            raw = payload.get("profit", payload.get("net_pnl"))
-            try:
-                ret = float(raw)
-            except (TypeError, ValueError):
-                continue
-            if ret != ret or ret in (float("inf"), float("-inf")):
-                continue
-
-            entry_payload = (opened or {}).get("payload") or {}
-            try:
-                size_usd = float(entry_payload.get("size") or 0.0)
-            except (TypeError, ValueError):
-                size_usd = 0.0
-
-            out.append({
-                "symbol": symbol,
-                "return": ret,
-                "hold_sec": (float(ts) - opened["ts"]) if opened else None,
-                "size_usd": size_usd,
-                "ticks_1h": density.get(symbol, 0) / max(1.0, since_sec / 3600.0),
-                "live": str(status).startswith("live"),
-                "ts": float(ts or 0.0),
-            })
+                sym = str(row["symbol"] or "")
+                out.append({
+                    "symbol": sym,
+                    "return": ret,
+                    "hold_sec": hold_sec,
+                    "size_usd": notional,
+                    "ticks_1h": density.get(sym, 0) / hours,
+                    "live": is_live,
+                    "ts": ts_f,
+                })
+            return out
     except Exception:
         pass
+    finally:
+        if conn is not None:
+            conn.close()
     return out

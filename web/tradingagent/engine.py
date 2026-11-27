@@ -161,18 +161,29 @@ def performance_snapshot() -> Dict[str, Any]:
     runs = AgentRun.objects.filter(status=AgentRun.Status.COMPLETED)
     agg = runs.aggregate(pl=Sum("net_pl"), opened=Sum("trades_opened"),
                          closed=Sum("trades_closed"))
+    realized_runs = runs.exclude(net_pl=0.0).aggregate(
+        pl=Sum("net_pl"),
+        opened=Sum("trades_opened"),
+        closed=Sum("trades_closed"),
+    )
     exp_agg = Experiment.objects.aggregate(
         g_trades=Sum("ghost_trades"),
         g_pl=Sum("ghost_net_pl"),
         l_trades=Sum("live_trades"),
         l_pl=Sum("live_net_pl"),
     )
-    executed_closed = int(exp_agg.get("g_trades") or 0) + int(exp_agg.get("l_trades") or 0)
-    executed_pl = float(exp_agg.get("g_pl") or 0.0) + float(exp_agg.get("l_pl") or 0.0)
+    exp_trades = int(exp_agg.get("g_trades") or 0) + int(exp_agg.get("l_trades") or 0)
+    executed_opened = exp_trades + int(realized_runs.get("opened") or 0)
+    executed_closed = exp_trades + int(realized_runs.get("closed") or 0)
+    executed_pl = (
+        float(exp_agg.get("g_pl") or 0.0)
+        + float(exp_agg.get("l_pl") or 0.0)
+        + float(realized_runs.get("pl") or 0.0)
+    )
     return {
         "runs": runs.count(),
         "net_pl": round(executed_pl, 6),
-        "trades_opened": executed_closed,
+        "trades_opened": executed_opened,
         "trades_closed": executed_closed,
         "proposed_trades_opened": int(agg.get("opened") or 0),
         "proposed_trades_closed": int(agg.get("closed") or 0),

@@ -1161,3 +1161,311 @@ def test_strategy_population_and_pass_gate_reconcile_settled_live_outcomes_when_
     assert pnums["net_pl"] == pytest.approx(-0.178215, abs=1e-5)
 
 
+def test_payouts_realised_profit_uses_tx_verified_trade_outcomes_and_reconciles_stable_marks(
+    tmp_path, monkeypatch
+) -> None:
+    """payouts.engine.realised_profit_since must read tx-verified closed live trade_outcomes (not pre-fix trading_ops artifacts or double-counted swap rows), and wallet_usd must scope Base stablecoins cleanly."""
+    import os
+    from decimal import Decimal
+    import django
+
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "coolcrypto_dashboard.settings")
+    django.setup()
+
+    from payouts import engine as pay_engine
+    from services import wallet_reconciliation
+
+    db_file = tmp_path / "payouts_reconcile.db"
+    con = sqlite3.connect(str(db_file))
+    con.execute("CREATE TABLE trading_ops (ts REAL, status TEXT, details TEXT)")
+    con.execute(
+        "CREATE TABLE trade_outcomes ("
+        "outcome_id TEXT PRIMARY KEY, trade_id TEXT, ts REAL, wallet TEXT, status TEXT, "
+        "net_profit REAL, details TEXT)"
+    )
+    tx_real = "0x" + ("aa" * 32)
+    tx_fake = "0x1234567890abcdef1234567890abcdef"  # 34-char fake hash
+
+    # Pre-fix trading_ops carried -0.4177 on both live-exit and live-swap-settled while receipt outcome is -0.0169
+    con.execute(
+        "INSERT INTO trading_ops VALUES (1000.0, 'live-exit', ?)",
+        (json.dumps({"outcome_id": "o1", "trade_id": "t1", "tx_hash": tx_real, "profit": -0.4177}),),
+    )
+    con.execute(
+        "INSERT INTO trading_ops VALUES (1000.5, 'live-swap-settled', ?)",
+        (json.dumps({"outcome_id": "o1", "trade_id": "t1", "tx_hash": tx_real, "profit": -0.4177}),),
+    )
+    con.execute(
+        "INSERT INTO trading_ops VALUES (1100.0, 'live-exit', ?)",
+        (json.dumps({"outcome_id": "o2", "trade_id": "t2", "tx_hash": tx_fake, "profit": 0.05}),),
+    )
+    con.execute(
+        "INSERT INTO trade_outcomes VALUES ('o1','t1',1000.0,'live','closed',-0.0169,'{\"mode\":\"live\"}')"
+    )
+    con.execute(
+        "INSERT INTO trade_outcomes VALUES ('o2','t2',1100.0,'live','closed',0.0500,'{\"mode\":\"live\"}')"
+    )
+    con.execute(
+        "INSERT INTO trade_outcomes VALUES ('o3','t3',1200.0,'ghost','closed',5.0000,'{\"mode\":\"ghost\"}')"
+    )
+    con.execute(
+        "INSERT INTO trade_outcomes VALUES ('o4','t4',1300.0,'live','annulled',2.0000,'{\"mode\":\"live\",\"annulled\":true}')"
+    )
+    con.commit()
+    con.close()
+
+    monkeypatch.setattr(pay_engine, "DB_PATH", db_file)
+    net, count, end_ts = pay_engine.realised_profit_since(0.0, 2000.0)
+    assert count == 1, f"Expected 1 tx-verified closed live trade, got {count} (net={net})"
+    assert net == Decimal("-0.0169")
+    assert end_ts == 2000.0
+
+    monkeypatch.setattr(
+        wallet_reconciliation,
+        "reconciled_wallet_snapshot",
+        lambda *a, **kw: {
+            "fresh": True,
+            "status": "current",
+            "balances": [
+                {"chain": "base", "symbol": "USDC", "quantity": "4.0338", "usd_amount": 18.1865},
+                {"chain": "base", "symbol": "USDT", "quantity": "5.0094", "usd_amount": 0.0},
+                {"chain": "arbitrum", "symbol": "USDC", "quantity": "1.5000", "usd_amount": 1.50},
+            ],
+        },
+    )
+    assert pay_engine.wallet_usd(chain="base") == Decimal("9.0432")
+
+
+def test_mathaudit_and_theorems_exclude_synthetic_flood_fix_units_and_expose_mathview_keys(
+    tmp_path, monkeypatch
+) -> None:
+    """mathaudit.full_audit, theorems.trades_with_features, and features.closed_round_trips must exclude synthetic tid_ghost_grad_* rows, compute fractional returns and USD notional size_usd, and expose MathView flat keys."""
+    import os
+    import django
+
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "coolcrypto_dashboard.settings")
+    django.setup()
+
+    from tradingagent import features as ta_features
+    from tradingagent import mathaudit as ta_mathaudit
+    from tradingagent import theorems as ta_theorems
+
+    now = time.time()
+    db_file = tmp_path / "math_reconcile.db"
+    con = sqlite3.connect(str(db_file))
+    con.execute("CREATE TABLE market_stream (ts REAL, symbol TEXT, price REAL)")
+    con.execute("CREATE TABLE trading_ops (ts REAL, symbol TEXT, action TEXT, status TEXT, details TEXT)")
+    con.execute(
+        "CREATE TABLE trade_outcomes ("
+        "outcome_id TEXT PRIMARY KEY, trade_id TEXT, ts REAL, wallet TEXT, chain TEXT, symbol TEXT, "
+        "quote_token TEXT, entry_price REAL, exit_price REAL, quantity REAL, "
+        "gross_profit REAL, fee_cost REAL, net_profit REAL, status TEXT, details TEXT)"
+    )
+    con.execute("INSERT INTO market_stream VALUES (?, 'CRV-USDC', 0.201)", (now - 30,))
+    con.execute("INSERT INTO market_stream VALUES (?, 'WETH-USDC', 2020.0)", (now - 20,))
+
+    # 40 synthetic GraduationCoordinator flood pairs (+$600 fake profit) that contaminated trading_ops
+    for i in range(40):
+        tid = f"tid_ghost_grad_{i:04d}"
+        con.execute(
+            "INSERT INTO trading_ops VALUES (?, 'WETH-USDC', 'enter', 'ghost-entry', ?)",
+            (now - 500 + i, json.dumps({"trade_id": tid, "size": 100.0})),
+        )
+        con.execute(
+            "INSERT INTO trading_ops VALUES (?, 'WETH-USDC', 'exit', 'ghost-exit', ?)",
+            (now - 499 + i, json.dumps({"trade_id": tid, "profit": 15.0})),
+        )
+
+    tx_live = "0x" + ("cc" * 32)
+    con.execute("INSERT INTO trading_ops VALUES (?, 'CRV-USDC', 'hold', 'entry-refused-strategy-edge', '{}')", (now - 200,))
+    con.execute("INSERT INTO trading_ops VALUES (?, 'WETH-USDC', 'swap', 'live-swap-settled', ?)", (now - 100, json.dumps({"tx_hash": tx_live})))
+    con.execute("INSERT INTO trading_ops VALUES (?, 'WETH-USDC', 'exit', 'live-exit', ?)", (now - 99, json.dumps({"outcome_id": "live_o1", "tx_hash": tx_live, "profit": 0.006})))
+
+    # Real closed outcomes: CRV-USDC (1.25 tokens @ $0.20 = $0.25 USD notional, net -$0.007 = -2.8%)
+    # and VIRTUAL-USDC (0.50 tokens @ $0.50 = $0.25 USD notional, net -$0.008 = -3.2%)
+    con.execute(
+        "INSERT INTO trade_outcomes VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            "ghost_o1", "2:CRV-USDC:g1", now - 120, "ghost", "base", "CRV-USDC", "USDC",
+            0.20, 0.201, 1.25, 0.00125, 0.00825, -0.00700, "closed",
+            json.dumps({"mode": "ghost", "strategy_id": "atf_static", "entry_ts": now - 1020}),
+        ),
+    )
+    con.execute(
+        "INSERT INTO trade_outcomes VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            "ghost_o2", "2:VIRTUAL-USDC:g2", now - 110, "ghost", "base", "VIRTUAL-USDC", "USDC",
+            0.50, 0.500, 0.50, 0.00000, 0.00800, -0.00800, "closed",
+            json.dumps({"mode": "ghost", "strategy_id": "atf_static", "entry_ts": now - 1010}),
+        ),
+    )
+    con.execute(
+        "INSERT INTO trade_outcomes VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            "live_o1", "1:WETH-USDC:l1", now - 99, "live", "base", "WETH-USDC", "USDC",
+            2000.0, 2020.0, 0.0005, 0.0100, 0.0040, 0.0060, "closed",
+            json.dumps({"mode": "live", "strategy_id": "atf_static", "entry_ts": now - 699}),
+        ),
+    )
+    con.commit()
+    con.close()
+
+    monkeypatch.setattr(ta_mathaudit, "DB", db_file)
+    monkeypatch.setattr(ta_features, "DB", db_file)
+    monkeypatch.setenv("TRADING_DB_PATH", str(db_file))
+
+    audit = ta_mathaudit.full_audit(3600)
+    assert audit["ghost"]["n"] == 2, f"Synthetic tid_ghost_grad_* leaked into mathaudit or flat 'n' missing: {audit['ghost']}"
+    assert audit["live"]["n"] == 1
+    assert audit["algebra"]["actions"] == audit["algebra"]["actions_total"]
+    assert audit["algebra"]["settled"] == 1
+    assert "open_positions" in audit["algebra"]
+    assert audit["algebra"]["net"] == pytest.approx(-0.009, abs=1e-5)
+    assert audit["ghost"]["statistics"]["mean"] == pytest.approx(-0.030, abs=1e-4)
+
+    f_rows = ta_features.closed_round_trips(3600, with_chaos=False)
+    assert len(f_rows) == 3
+    crv_f = next(r for r in f_rows if r["symbol"] == "CRV-USDC")
+    assert crv_f["size_usd"] == pytest.approx(0.25), f"features.py put base quantity ({crv_f['size_usd']}) into size_usd instead of $0.25 notional"
+    assert crv_f["return"] == pytest.approx(-0.028, abs=1e-4)
+
+    t_rows = ta_theorems.trades_with_features(3600)
+    assert len(t_rows) == 3, f"theorems.trades_with_features included synthetic rows: len={len(t_rows)}"
+    crv_t = next(r for r in t_rows if r["symbol"] == "CRV-USDC")
+    assert crv_t["size_usd"] == pytest.approx(0.25)
+    assert crv_t["return"] == pytest.approx(-0.028, abs=1e-4)
+
+
+def test_bus_bridge_reads_ghost_trading_positions_and_excludes_closed_zombies(
+    tmp_path, monkeypatch
+) -> None:
+    """bus_bridge.scheduled_commitments must filter against state['ghost_trading']['positions'] (excluding closed zombie trade_ids), not non-existent state['positions']."""
+    import os
+    import django
+
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "coolcrypto_dashboard.settings")
+    django.setup()
+
+    from tradingagent import bus_bridge
+
+    now = time.time()
+    db_file = tmp_path / "bus_bridge.db"
+    con = sqlite3.connect(str(db_file))
+    con.execute("CREATE TABLE kv_store (key TEXT PRIMARY KEY, value TEXT)")
+    con.execute("CREATE TABLE trading_ops (ts REAL, symbol TEXT, status TEXT, details TEXT)")
+    con.execute("CREATE TABLE trade_outcomes (trade_id TEXT, wallet TEXT, status TEXT)")
+
+    con.execute(
+        "INSERT INTO kv_store VALUES ('state', ?)",
+        (
+            json.dumps(
+                {
+                    "ghost_trading": {
+                        "positions": {
+                            "SOL-USDC": {"symbol": "SOL-USDC", "mode": "ghost", "trade_id": "open_tid"},
+                            "WETH-USDC": {"symbol": "WETH-USDC", "mode": "ghost", "trade_id": "closed_tid"},
+                        }
+                    }
+                }
+            ),
+        ),
+    )
+    con.execute("INSERT INTO trade_outcomes VALUES ('closed_tid', 'ghost', 'closed')")
+    con.execute("INSERT INTO trading_ops VALUES (?, 'SOL-USDC', 'ghost-entry', '{\"horizon\":\"30m\",\"trade_id\":\"open_tid\"}')", (now - 300,))
+    con.execute("INSERT INTO trading_ops VALUES (?, 'WETH-USDC', 'ghost-entry', '{\"horizon\":\"30m\",\"trade_id\":\"closed_tid\"}')", (now - 400,))
+    con.execute("INSERT INTO trading_ops VALUES (?, 'ORPHAN-USDC', 'ghost-entry', '{\"horizon\":\"30m\"}')", (now - 500,))
+    con.commit()
+    con.close()
+
+    monkeypatch.setenv("TRADING_DB_PATH", str(db_file))
+    commits = bus_bridge.scheduled_commitments(3600)
+    assert [c["symbol"] for c in commits] == ["SOL-USDC"]
+
+
+@pytest.mark.django_db
+def test_bus_schedule_falls_back_to_confusion_transition_plan_and_reconciles_readonly_and_agent_runs(
+    monkeypatch
+) -> None:
+    """BusScheduleView must fall back to confusion_matrices.json transition_plan when top snapshot lacks one, REVENIR_READ_ONLY=1 must skip wallet refresh threads, and performance_snapshot must count non-zero net_pl AgentRuns."""
+    import os
+    import django
+
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "coolcrypto_dashboard.settings")
+    django.setup()
+
+    from rest_framework.test import APIRequestFactory
+    from services import wallet_reconciliation
+    from telemetry import views as tv
+    from tradingagent import engine as ta_engine
+    from tradingagent.models import AgentRun, Constraint, Experiment
+
+    # 1. REVENIR_READ_ONLY=1 must prevent request_wallet_refresh from spawning background bridge threads
+    monkeypatch.setenv("REVENIR_READ_ONLY", "1")
+    monkeypatch.setattr(wallet_reconciliation, "_refresh_last_attempt", 0.0)
+    assert wallet_reconciliation.request_wallet_refresh(minimum_interval_seconds=5.0) is False
+
+    # 2. BusScheduleView must fall back to confusion_matrices.json transition_plan when snapshot lacks transition_plan
+    monkeypatch.setenv("PYTEST_CURRENT_TEST", "bus_tp_fallback")
+    monkeypatch.setattr(tv, "_recent_live_swaps_fast", lambda db=None: [])
+    monkeypatch.setattr(tv, "_cached_state_positions", lambda db=None: {})
+    monkeypatch.setattr(tv, "_ro_sqlite_json_kv", lambda db, key, default: default)
+    monkeypatch.setattr(
+        tv,
+        "_cached_accounting",
+        lambda db=None: {"ghost": {"closed": 728, "open": 0, "net_profit": -7.297}, "live": {"closed": 21, "open": 0, "net_profit": -0.178}},
+    )
+    # Snapshot has empty transition_plan, while confusion_matrices.json says halt_live=True
+    monkeypatch.setattr(tv, "_cached_latest_snapshot", lambda db=None: {"timestamp": 1_800_000_000.0, "scheduler": [], "positions": {}})
+
+    def _fake_load_report(path: Path):
+        if path.name == "confusion_matrices.json":
+            return {
+                "transition_plan": {
+                    "risk_flags": {
+                        "halt_live": True,
+                        "halt_reason": "ghost_validation_block",
+                        "recommended_live_usd": 0.0,
+                        "min_clip_usd": 0.25,
+                    },
+                    "bus_swap_actions": [{"action": "freeze_live", "reason": "no_wins", "usd_value": 0.0}],
+                }
+            }
+        return {"ghost_collection_ready": True}
+
+    monkeypatch.setattr(tv, "_load_report", _fake_load_report)
+    monkeypatch.setattr(
+        tv,
+        "strategy_readiness",
+        lambda include_lifetime=False: {
+            "strategies": [],
+            "ghost_ready_ids": ["atf_static"],
+            "live_ready_ids": [],
+            "ghost_ready": True,
+            "live_ready": False,
+            "is_live_trading": False,
+            "counts": {"total": 1, "ghost_ready": 1, "live_ready": 0},
+        },
+    )
+    monkeypatch.setattr(tv, "get_db", lambda: SimpleNamespace())
+
+    req = APIRequestFactory().get("/api/telemetry/bus/schedule/")
+    resp = tv.BusScheduleView.as_view()(req)
+    assert resp.status_code == 200
+    assert resp.data["live"]["halted"] is True, f"Missing snapshot transition_plan dropped halt_live: {resp.data['live']}"
+    assert [x for x in resp.data["live"]["schedule"] if x.get("action") == "licensed_live_route"] == []
+
+    # 3. performance_snapshot counts completed AgentRuns with realized non-zero net_pl while keeping net_pl==0 proposals separate
+    AgentRun.objects.all().delete()
+    Constraint.objects.all().delete()
+    Experiment.objects.all().delete()
+    AgentRun.objects.create(agent="t", status=AgentRun.Status.COMPLETED, net_pl=0.5, trades_opened=2, trades_closed=1)
+    AgentRun.objects.create(agent="t", status=AgentRun.Status.COMPLETED, net_pl=0.0, trades_opened=5, trades_closed=25)
+    perf = ta_engine.performance_snapshot()
+    assert perf["net_pl"] == pytest.approx(0.5)
+    assert perf["trades_opened"] == 2
+    assert perf["trades_closed"] == 1
+    assert perf["proposed_trades_opened"] == 7
+    assert perf["proposed_trades_closed"] == 26
+
+
+

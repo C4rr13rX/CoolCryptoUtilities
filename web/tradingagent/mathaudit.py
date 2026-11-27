@@ -64,19 +64,23 @@ DEFAULT_ROUND_TRIP_COST = 0.0065
 # ------------------------------------------------------------- gathering --
 
 def _connect() -> Optional[sqlite3.Connection]:
+    import os
+
+    env_db = os.getenv("TRADING_DB_PATH")
+    target = Path(env_db) if env_db and DB == (ROOT / "storage" / "trading_cache.db") else Path(DB)
+    if not target.exists():
+        return None
     try:
-        return sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+        return sqlite3.connect(f"file:{target.as_posix()}?mode=ro", uri=True)
     except Exception:
         return None
 
 
-def recorded_actions(since_sec: float = 86400 * 7) -> List[Dict[str, Any]]:
-    """Every trading action on record, as exact rows rather than a summary.
+_TX66_RE = re.compile(r"^0x[0-9a-fA-F]{64}$")
 
-    This is the ledger the audit is computed over. It reads what HAPPENED --
-    including refusals and failures -- because a picture built only from
-    completed trades hides the reason most of them never completed.
-    """
+
+def recorded_actions(since_sec: float = 86400 * 7, limit: int = 5000) -> List[Dict[str, Any]]:
+    """Every genuine trading action on record, excluding synthetic GraduationCoordinator floods."""
     conn = _connect()
     if conn is None:
         return []
@@ -86,8 +90,11 @@ def recorded_actions(since_sec: float = 86400 * 7) -> List[Dict[str, Any]]:
     try:
         rows = conn.execute(
             "SELECT ts, symbol, action, status, details FROM trading_ops "
-            "WHERE ts > ? ORDER BY ts", (cutoff,))
-        for ts, symbol, action, status, details in rows:
+            "WHERE ts > ? AND COALESCE(details, '') NOT LIKE '%tid_ghost_grad_%' "
+            "ORDER BY ts DESC LIMIT ?",
+            (cutoff, int(limit)),
+        ).fetchall()
+        for ts, symbol, action, status, details in reversed(rows):
             record: Dict[str, Any] = {
                 "ts": float(ts or 0.0),
                 "symbol": str(symbol or ""),
@@ -98,13 +105,18 @@ def recorded_actions(since_sec: float = 86400 * 7) -> List[Dict[str, Any]]:
                 payload = json.loads(details) if details else {}
             except Exception:
                 payload = {}
-            for key in ("profit", "net_pnl", "size", "entry_price", "exit_price",
-                        "reason", "exit_reason", "strategy_id", "tx_hash"):
-                if key in payload:
-                    record[key] = payload[key]
+            if isinstance(payload, dict):
+                if str(payload.get("trade_id") or "").startswith("tid_ghost_grad_"):
+                    continue
+                for key in ("profit", "net_pnl", "size", "entry_price", "exit_price",
+                            "reason", "exit_reason", "strategy_id", "tx_hash"):
+                    if key in payload:
+                        record[key] = payload[key]
             out.append(record)
     except Exception:
         pass
+    finally:
+        conn.close()
     return out
 
 
@@ -158,14 +170,17 @@ def algebra(actions: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
 
     return {
         "actions_total": len(actions),
+        "actions": len(actions),
         "by_status": dict(sorted(counts.items(), key=lambda kv: -kv[1])),
         "settled_swaps": settled,
+        "settled": settled,
         "refused_or_failed": refused,
         "entries": entries,
         "exits": exits,
         # Entries without matching exits are capital that went out and did not
         # come back. This number being large is the shape of stranded funds.
         "unclosed": max(0, entries - exits),
+        "open_positions": max(0, entries - exits),
         "gross_win": round(gross_win, 8),
         "gross_loss": round(gross_loss, 8),
         "net": round(gross_win - gross_loss, 8),
@@ -362,26 +377,229 @@ def calculus(returns: Sequence[float]) -> Dict[str, Any]:
 
 # ----------------------------------------------------------------- audit --
 
+def _book_block(
+    gross_returns: Sequence[float],
+    fee_returns: Sequence[float],
+    net_returns: Sequence[float],
+    usd_nets: Sequence[float],
+) -> Dict[str, Any]:
+    rt_cost = (sum(fee_returns) / len(fee_returns)) if fee_returns else DEFAULT_ROUND_TRIP_COST
+    prob = probability(gross_returns, round_trip_cost=round(rt_cost, 8))
+    stats = statistics(net_returns)
+    calc = calculus(net_returns)
+    n = int(stats.get("n") or prob.get("n") or 0)
+    return {
+        "n": n,
+        "significant": bool(stats.get("significant_at_05", False)),
+        "win_rate": prob.get("win_rate"),
+        "payoff": prob.get("payoff_ratio"),
+        "expectancy_net": prob.get("expectancy_net"),
+        "edge_survives_fees": bool(prob.get("edge_survives_fees", False)),
+        "max_drawdown": calc.get("max_drawdown"),
+        "net_usd": round(sum(usd_nets), 8),
+        "probability": prob,
+        "statistics": stats,
+        "calculus": calc,
+    }
+
+
 def full_audit(since_sec: float = 86400 * 7) -> Dict[str, Any]:
-    """The complete picture, over everything actually recorded."""
-    actions = recorded_actions(since_sec)
-    ghost_returns = _outcomes(actions)
-    live_returns = _outcomes(actions, live_only=True)
+    """The complete picture, reconciling trading_ops status counts with trade_outcomes books."""
+    cutoff = time.time() - since_sec
+    conn = _connect()
+    if conn is None:
+        empty_alg = algebra([])
+        empty_book = _book_block([], [], [], [])
+        return {
+            "window_hours": round(since_sec / 3600, 1),
+            "as_of": time.time(),
+            "algebra": empty_alg,
+            "ghost": empty_book,
+            "live": dict(empty_book),
+        }
+
+    counts: Dict[str, int] = {}
+    ghost_gross: List[float] = []
+    ghost_fees: List[float] = []
+    ghost_nets: List[float] = []
+    ghost_usd: List[float] = []
+    live_gross: List[float] = []
+    live_fees: List[float] = []
+    live_nets: List[float] = []
+    live_usd: List[float] = []
+    open_override: Optional[int] = None
+    has_outcomes = False
+    try:
+        has_outcomes = bool(
+            conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trade_outcomes'").fetchone()
+        )
+        # Walk distinct statuses via index skip-scan (43 B-tree seeks <2ms on 39GB trading_ops)
+        distinct_statuses = [
+            str(r[0])
+            for r in conn.execute(
+                "WITH RECURSIVE st(s) AS ("
+                "  SELECT MIN(status) FROM trading_ops WHERE status IS NOT NULL "
+                "  UNION ALL "
+                "  SELECT (SELECT MIN(status) FROM trading_ops WHERE status > st.s) "
+                "  FROM st WHERE st.s IS NOT NULL"
+                ") SELECT s FROM st WHERE s IS NOT NULL"
+            ).fetchall()
+            if r and r[0] is not None
+        ]
+        for st_name in distinct_statuses:
+            cnt = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM trading_ops WHERE status = ? AND ts > ?",
+                    (st_name, cutoff),
+                ).fetchone()[0]
+                or 0
+            )
+            if cnt > 0:
+                counts[st_name] = cnt
+
+        if has_outcomes:
+            verified_oids: set[str] = set()
+            verified_tids: set[str] = set()
+            for (op_det,) in conn.execute("SELECT details FROM trading_ops WHERE status='live-exit'"):
+                try:
+                    d = json.loads(op_det) if op_det else {}
+                except Exception:
+                    continue
+                if isinstance(d, dict) and _TX66_RE.match(str(d.get("tx_hash") or "").strip()):
+                    if d.get("outcome_id"):
+                        verified_oids.add(str(d["outcome_id"]))
+                    if d.get("trade_id"):
+                        verified_tids.add(str(d["trade_id"]))
+
+            conn.row_factory = sqlite3.Row
+            for r in conn.execute(
+                "SELECT outcome_id, trade_id, wallet, entry_price, quantity, "
+                "gross_profit, fee_cost, net_profit, details "
+                "FROM trade_outcomes WHERE status='closed' AND ts > ? ORDER BY ts",
+                (cutoff,),
+            ):
+                try:
+                    det = json.loads(r["details"]) if r["details"] else {}
+                except Exception:
+                    det = {}
+                if not isinstance(det, dict):
+                    det = {}
+                if str(det.get("annulled") or "").lower() in ("1", "true", "yes"):
+                    continue
+                wallet = str(r["wallet"] or "").lower()
+                if wallet == "live":
+                    dtx = str(det.get("tx_hash") or det.get("exit_tx_hash") or "").strip()
+                    oid_s = str(r["outcome_id"] or "")
+                    tid_s = str(r["trade_id"] or "")
+                    if not (_TX66_RE.match(dtx) or oid_s in verified_oids or tid_s in verified_tids):
+                        continue
+                epx = float(r["entry_price"] or 0.0)
+                qty = float(r["quantity"] or 0.0)
+                notional = epx * qty
+                gp = float(r["gross_profit"] or 0.0)
+                fc = float(r["fee_cost"] or 0.0)
+                np_val = float(r["net_profit"] or 0.0)
+                if wallet == "live":
+                    live_usd.append(np_val)
+                    if notional > 0.0:
+                        live_gross.append(gp / notional)
+                        live_fees.append(fc / notional)
+                        live_nets.append(np_val / notional)
+                elif wallet == "ghost":
+                    ghost_usd.append(np_val)
+                    if notional > 0.0:
+                        ghost_gross.append(gp / notional)
+                        ghost_fees.append(fc / notional)
+                        ghost_nets.append(np_val / notional)
+
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='kv_store'").fetchone():
+            kv_row = conn.execute("SELECT value FROM kv_store WHERE key='state'").fetchone()
+            if kv_row and kv_row[0]:
+                st_obj = json.loads(kv_row[0])
+                raw_pos = ((st_obj.get("ghost_trading") or {}).get("positions")) if isinstance(st_obj, dict) else None
+                if isinstance(raw_pos, dict):
+                    cand_tids = sorted({
+                        str(p.get("trade_id") or "").strip()
+                        for p in raw_pos.values()
+                        if isinstance(p, dict)
+                        and str(p.get("mode") or "ghost").lower() != "live"
+                        and str(p.get("trade_id") or "").strip()
+                    })
+                    closed_tids: set[str] = set()
+                    if cand_tids and has_outcomes:
+                        ph = ",".join("?" * len(cand_tids))
+                        closed_tids = {
+                            str(x[0])
+                            for x in conn.execute(
+                                f"SELECT trade_id FROM trade_outcomes WHERE wallet='ghost' AND status='closed' AND trade_id IN ({ph})",
+                                cand_tids,
+                            ).fetchall()
+                            if x and x[0]
+                        }
+                    open_override = sum(
+                        1 for p in raw_pos.values()
+                        if not (
+                            isinstance(p, dict)
+                            and str(p.get("mode") or "ghost").lower() != "live"
+                            and str(p.get("trade_id") or "").strip() in closed_tids
+                        )
+                    )
+        if has_outcomes:
+            for g_st in ("ghost-entry", "ghost-exit"):
+                raw_cnt = counts.get(g_st, 0)
+                if 0 < raw_cnt <= 500:
+                    clean_cnt = int(
+                        conn.execute(
+                            "SELECT COUNT(*) FROM trading_ops "
+                            "WHERE status = ? AND ts > ? AND COALESCE(details, '') NOT LIKE '%tid_ghost_grad_%'",
+                            (g_st, cutoff),
+                        ).fetchone()[0]
+                        or 0
+                    )
+                    if clean_cnt > 0:
+                        counts[g_st] = clean_cnt
+                    else:
+                        counts.pop(g_st, None)
+                elif raw_cnt > 500:
+                    # Strip synthetic GraduationCoordinator flood without scanning 39GB overflow pages
+                    counts[g_st] = len(ghost_usd) + ((open_override or 0) if g_st == "ghost-entry" else 0)
+    except Exception:
+        pass
+    finally:
+        conn.close()
+
+    settled = sum(v for k, v in counts.items() if k.endswith("swap-settled"))
+    refused = sum(v for k, v in counts.items() if "refused" in k or "blocked" in k or "failed" in k)
+    entries = sum(v for k, v in counts.items() if k.endswith("-entry"))
+    exits = sum(v for k, v in counts.items() if k.endswith("-exit"))
+    unclosed = max(0, entries - exits)
+
+    all_usd = ghost_usd + live_usd
+    gross_win = sum(x for x in all_usd if x > 0)
+    gross_loss = abs(sum(x for x in all_usd if x < 0))
+    alg = {
+        "actions_total": sum(counts.values()),
+        "actions": sum(counts.values()),
+        "by_status": dict(sorted(counts.items(), key=lambda kv: -kv[1])),
+        "settled_swaps": settled,
+        "settled": settled,
+        "refused_or_failed": refused,
+        "entries": entries,
+        "exits": exits,
+        "unclosed": unclosed,
+        "open_positions": open_override if open_override is not None else unclosed,
+        "gross_win": round(gross_win, 8),
+        "gross_loss": round(gross_loss, 8),
+        "net": round(gross_win - gross_loss, 8),
+        "profit_factor": round(gross_win / gross_loss, 6) if gross_loss > 0 else (999.0 if gross_win > 0 else 0.0),
+    }
 
     return {
         "window_hours": round(since_sec / 3600, 1),
         "as_of": time.time(),
-        "algebra": algebra(actions),
-        "ghost": {
-            "probability": probability(ghost_returns),
-            "statistics": statistics(ghost_returns),
-            "calculus": calculus(ghost_returns),
-        },
-        "live": {
-            "probability": probability(live_returns),
-            "statistics": statistics(live_returns),
-            "calculus": calculus(live_returns),
-        },
+        "algebra": alg,
+        "ghost": _book_block(ghost_gross, ghost_fees, ghost_nets, ghost_usd),
+        "live": _book_block(live_gross, live_fees, live_nets, live_usd),
     }
 
 

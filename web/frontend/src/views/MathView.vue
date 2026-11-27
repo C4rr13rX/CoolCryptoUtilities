@@ -123,10 +123,34 @@ const report = ref<any>({});
 const trades = ref(0);
 const asOf = ref('');
 
-const alg = computed(() => audit.value?.algebra ?? {});
+const alg = computed(() => {
+  const raw = audit.value?.algebra ?? {};
+  return {
+    ...raw,
+    actions: raw.actions ?? raw.actions_total,
+    settled: raw.settled ?? raw.settled_swaps,
+    open_positions: raw.open_positions ?? raw.unclosed,
+  };
+});
+const normalizeBook = (raw: any) => {
+  if (!raw) return null;
+  const prob = raw.probability ?? {};
+  const stats = raw.statistics ?? {};
+  const calc = raw.calculus ?? {};
+  return {
+    ...raw,
+    n: raw.n ?? stats.n ?? prob.n ?? 0,
+    significant: raw.significant ?? stats.significant_at_05 ?? false,
+    win_rate: raw.win_rate ?? prob.win_rate,
+    payoff: raw.payoff ?? prob.payoff_ratio,
+    expectancy_net: raw.expectancy_net ?? prob.expectancy_net,
+    edge_survives_fees: raw.edge_survives_fees ?? prob.edge_survives_fees ?? false,
+    max_drawdown: raw.max_drawdown ?? calc.max_drawdown,
+  };
+};
 const books = computed(() => [
-  { key: 'ghost', data: audit.value?.ghost },
-  { key: 'live', data: audit.value?.live },
+  { key: 'ghost', data: normalizeBook(audit.value?.ghost) },
+  { key: 'live', data: normalizeBook(audit.value?.live) },
 ]);
 // Newest first, and anything SUPPORTED at the top: a supported claim is the
 // one a reader is looking for, and burying it under refutations is how a

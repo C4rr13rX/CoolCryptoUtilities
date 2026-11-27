@@ -206,6 +206,7 @@ def _cached_latest_snapshot(db: Any = None) -> Dict[str, Any]:
                 merged_sched: list[Dict[str, Any]] = []
                 seen_syms: set[str] = set()
                 merged_pos: Dict[str, Any] = {}
+                fallback_tp: Dict[str, Any] = {}
                 newest_ts = float(rows[0][0]) if rows and rows[0][0] else 0.0
                 for idx_r, (r_ts, r_payload) in enumerate(rows):
                     if not r_payload:
@@ -217,6 +218,10 @@ def _cached_latest_snapshot(db: Any = None) -> Dict[str, Any]:
                         continue
                     if idx_r == 0:
                         snap = dict(parsed)
+                    if not fallback_tp:
+                        cand_tp = parsed.get("transition_plan") or (parsed.get("pipeline") or {}).get("transition_plan")
+                        if isinstance(cand_tp, dict) and cand_tp:
+                            fallback_tp = cand_tp
                     for s_entry in (parsed.get("scheduler") or []):
                         if isinstance(s_entry, dict):
                             sym_u = str(s_entry.get("symbol") or "").upper()
@@ -231,6 +236,8 @@ def _cached_latest_snapshot(db: Any = None) -> Dict[str, Any]:
                     snap["scheduler"] = merged_sched
                     if merged_pos:
                         snap["positions"] = merged_pos
+                    if not snap.get("transition_plan") and not (snap.get("pipeline") or {}).get("transition_plan") and fallback_tp:
+                        snap["transition_plan"] = fallback_tp
             finally:
                 con.close()
         elif db is not None:
@@ -895,6 +902,10 @@ class BusScheduleView(APIView):
                 pipeline_payload = snapshot.get("pipeline") or {}
                 if isinstance(pipeline_payload, dict):
                     transition = pipeline_payload.get("transition_plan") or {}
+        if not transition:
+            confusion = _load_report(ROOT / "data/reports/confusion_matrices.json")
+            transition = confusion.get("transition_plan") if isinstance(confusion, dict) else {}
+        transition = transition if isinstance(transition, dict) else {}
 
         risk_flags = transition.get("risk_flags") if isinstance(transition, dict) else {}
         readiness = _load_report(ROOT / "data/reports/live_readiness.json")

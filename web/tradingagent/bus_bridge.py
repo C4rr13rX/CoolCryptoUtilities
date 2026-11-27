@@ -31,6 +31,8 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+DB = ROOT / "storage" / "trading_cache.db"
+
 #: Horizon labels the scheduler uses, in seconds. A directive's horizon is the
 #: deadline the capital is expected back by.
 HORIZON_SECONDS = {
@@ -44,12 +46,22 @@ def _horizon_seconds(label: str) -> Optional[int]:
     return HORIZON_SECONDS.get(str(label or "").strip().lower())
 
 
+def _resolve_db_path() -> Path:
+    import os
+
+    env_db = os.getenv("TRADING_DB_PATH")
+    if env_db and DB == (ROOT / "storage" / "trading_cache.db"):
+        return Path(env_db)
+    return Path(DB)
+
+
 def _position_book(conn) -> Optional[set]:
     """Symbols the bot actually holds, or None if the book cannot be read.
 
-    None is not "empty". An unreadable book must not be taken as proof that
-    nothing is held -- that would let the agent open a position on a symbol it
-    is already carrying. Only a book that parses is allowed to filter.
+    Reads ``state['ghost_trading']['positions']`` (falling back to top-level
+    ``state['positions']`` only if ``ghost_trading`` is absent in a synthetic
+    fixture), and excludes already-closed ghost ``trade_id``s so zombie slots
+    never masquerade as active commitments.
     """
     try:
         row = conn.execute(
@@ -62,10 +74,46 @@ def _position_book(conn) -> Optional[set]:
         state = json.loads(row[0])
     except Exception:  # noqa: BLE001
         return None
-    positions = state.get("positions")
-    if not isinstance(positions, dict):
+    if not isinstance(state, dict):
         return None
-    return {str(sym) for sym in positions}
+    gt = state.get("ghost_trading")
+    if isinstance(gt, dict) and isinstance(gt.get("positions"), dict):
+        positions = gt["positions"]
+    elif isinstance(state.get("positions"), dict):
+        positions = state["positions"]
+    else:
+        return None
+
+    cand_tids = sorted({
+        str(pos.get("trade_id") or "").strip()
+        for pos in positions.values()
+        if isinstance(pos, dict)
+        and str(pos.get("mode") or "ghost").lower() != "live"
+        and str(pos.get("trade_id") or "").strip()
+    })
+    closed_tids: set[str] = set()
+    if cand_tids:
+        try:
+            ph = ",".join("?" * len(cand_tids))
+            closed_tids = {
+                str(r[0])
+                for r in conn.execute(
+                    f"SELECT trade_id FROM trade_outcomes WHERE wallet='ghost' AND status='closed' AND trade_id IN ({ph})",
+                    cand_tids,
+                ).fetchall()
+                if r and r[0]
+            }
+        except Exception:  # noqa: BLE001
+            closed_tids = set()
+
+    active_syms: set[str] = set()
+    for sym, pos in positions.items():
+        if isinstance(pos, dict) and str(pos.get("mode") or "ghost").lower() != "live":
+            tid = str(pos.get("trade_id") or "").strip()
+            if tid and tid in closed_tids:
+                continue
+        active_syms.add(str(sym))
+    return active_syms
 
 
 def scheduled_commitments(window_sec: float = 86400) -> List[Dict[str, Any]]:
@@ -77,11 +125,14 @@ def scheduled_commitments(window_sec: float = 86400) -> List[Dict[str, Any]]:
     second instance happened to reconstruct.
     """
     out: List[Dict[str, Any]] = []
+    conn = None
     try:
         import sqlite3
 
-        conn = sqlite3.connect(
-            f"file:{ROOT / 'storage' / 'trading_cache.db'}?mode=ro", uri=True)
+        db_path = _resolve_db_path()
+        if not db_path.exists():
+            return out
+        conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
         now = time.time()
 
         # Entries within the window, and the exits that closed them. An entry
@@ -90,12 +141,15 @@ def scheduled_commitments(window_sec: float = 86400) -> List[Dict[str, Any]]:
         for ts, symbol, statusstr, details in conn.execute(
                 "SELECT ts, symbol, status, details FROM trading_ops "
                 "WHERE ts > ? AND (status LIKE '%-entry' OR status LIKE '%-exit') "
+                "AND COALESCE(details, '') NOT LIKE '%tid_ghost_grad_%' "
                 "ORDER BY ts", (now - window_sec,)):
             symbol = str(symbol or "")
             try:
                 payload = json.loads(details) if details else {}
             except Exception:
                 payload = {}
+            if isinstance(payload, dict) and str(payload.get("trade_id") or "").startswith("tid_ghost_grad_"):
+                continue
 
             if str(statusstr).endswith("-entry"):
                 horizon = str(payload.get("horizon") or "")

@@ -13,6 +13,8 @@ on its winners while quietly accumulating losers; that asymmetry is how a
 from __future__ import annotations
 
 import json
+import os
+import re
 import sqlite3
 import time
 from decimal import Decimal
@@ -21,15 +23,29 @@ from typing import Any, Dict, List, Optional, Tuple
 
 ROOT = Path(__file__).resolve().parents[2]
 DB_PATH = ROOT / "storage" / "trading_cache.db"
+_TX_HASH_66_RE = re.compile(r"^0x[0-9a-fA-F]{64}$")
 
 #: Statuses that represent a CLOSED LIVE position with realised profit.
-#: Ghost exits are deliberately absent.
-REALISED_EXIT_STATUSES = ("live-exit", "live-swap-settled")
+#: Ghost exits are deliberately absent, and live-swap-settled is excluded so a
+#: single round trip that logs both live-exit and live-swap-settled is never counted twice.
+REALISED_EXIT_STATUSES = ("live-exit",)
+
+
+def _is_verified_tx(value: Any) -> bool:
+    return bool(_TX_HASH_66_RE.match(str(value or "").strip()))
 
 
 def _connect() -> Optional[sqlite3.Connection]:
+    env_db = os.getenv("TRADING_DB_PATH")
+    target = (
+        Path(env_db)
+        if env_db and DB_PATH == (ROOT / "storage" / "trading_cache.db")
+        else Path(DB_PATH)
+    )
+    if not target.exists():
+        return None
     try:
-        return sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+        return sqlite3.connect(f"file:{target.as_posix()}?mode=ro", uri=True)
     except Exception:  # noqa: BLE001 - a missing DB is "no profit", not a crash
         return None
 
@@ -38,20 +54,83 @@ def realised_profit_since(start_ts: float, end_ts: Optional[float] = None
                           ) -> Tuple[Decimal, int, float]:
     """Net realised profit in a window: ``(net_usd, trade_count, end_ts)``.
 
-    The window is [start_ts, end_ts). Returning the end timestamp alongside
-    the sum is what lets the caller record exactly what it paid against, so
-    the next call starts where this one stopped and no dollar is counted
-    twice.
+    Reads ``trade_outcomes`` (``wallet='live'``, ``status='closed'``, non-annulled)
+    verified against 66-character ``0x...`` Base transaction hashes on the
+    outcome or its ``live-exit`` row in ``trading_ops``, so pre-fix event-log
+    artifacts and unverified/simulated rows can never alter payable profit.
     """
     end = float(end_ts if end_ts is not None else time.time())
     conn = _connect()
     if conn is None:
         return Decimal("0"), 0, end
 
-    placeholders = ",".join("?" for _ in REALISED_EXIT_STATUSES)
     net = Decimal("0")
     count = 0
     try:
+        by_oid: Dict[str, str] = {}
+        by_tid: Dict[str, str] = {}
+        try:
+            for (op_details,) in conn.execute(
+                "SELECT details FROM trading_ops WHERE status = 'live-exit'"
+            ):
+                try:
+                    op_payload = json.loads(op_details) if op_details else {}
+                except Exception:  # noqa: BLE001
+                    continue
+                if not isinstance(op_payload, dict):
+                    continue
+                txh = str(op_payload.get("tx_hash") or "").strip()
+                if not _is_verified_tx(txh):
+                    continue
+                oid = str(op_payload.get("outcome_id") or "").strip()
+                tid = str(op_payload.get("trade_id") or "").strip()
+                if oid:
+                    by_oid[oid] = txh
+                if tid and tid not in by_tid:
+                    by_tid[tid] = txh
+        except sqlite3.OperationalError:
+            pass
+
+        has_outcomes_table = bool(
+            conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='trade_outcomes'"
+            ).fetchone()
+        )
+        if has_outcomes_table:
+            rows = conn.execute(
+                "SELECT outcome_id, trade_id, net_profit, details "
+                "FROM trade_outcomes "
+                "WHERE wallet = 'live' AND status = 'closed' AND ts >= ? AND ts < ?",
+                (float(start_ts), end),
+            )
+            for oid, tid, net_profit, details in rows:
+                if net_profit is None:
+                    continue
+                try:
+                    det = json.loads(details) if details else {}
+                except Exception:  # noqa: BLE001
+                    det = {}
+                if not isinstance(det, dict):
+                    det = {}
+                if str(det.get("annulled") or "").lower() in ("1", "true", "yes"):
+                    continue
+                direct_tx = str(det.get("tx_hash") or det.get("exit_tx_hash") or "").strip()
+                matched_tx = (
+                    direct_tx
+                    if _is_verified_tx(direct_tx)
+                    else (by_oid.get(str(oid or "").strip()) or by_tid.get(str(tid or "").strip()) or "")
+                )
+                if not _is_verified_tx(matched_tx):
+                    continue
+                try:
+                    net += Decimal(str(float(net_profit)))
+                except Exception:  # noqa: BLE001
+                    continue
+                count += 1
+            return net, count, end
+
+        placeholders = ",".join("?" for _ in REALISED_EXIT_STATUSES)
+        seen_keys: set[str] = set()
         rows = conn.execute(
             f"SELECT details FROM trading_ops "
             f"WHERE ts >= ? AND ts < ? AND status IN ({placeholders})",
@@ -64,19 +143,20 @@ def realised_profit_since(start_ts: float, end_ts: Optional[float] = None
                 continue
             if not isinstance(payload, dict):
                 continue
+            txh = str(payload.get("tx_hash") or "").strip()
+            if not _is_verified_tx(txh):
+                continue
+            dedup_key = str(payload.get("outcome_id") or payload.get("trade_id") or txh)
+            if dedup_key in seen_keys:
+                continue
             raw = payload.get("profit")
             if raw is None:
-                # No realised figure on the row means we cannot say what it
-                # earned. Counting it as zero would be a guess presented as a
-                # measurement, so it is skipped and not counted.
                 continue
             try:
-                # str() first: float -> Decimal carries binary noise into a
-                # money figure, and this number is about to be multiplied by a
-                # share and sent somewhere.
                 net += Decimal(str(float(raw)))
             except Exception:  # noqa: BLE001
                 continue
+            seen_keys.add(dedup_key)
             count += 1
     except Exception:  # noqa: BLE001
         return Decimal("0"), 0, end
@@ -86,7 +166,7 @@ def realised_profit_since(start_ts: float, end_ts: Optional[float] = None
     return net, count, end
 
 
-def wallet_usd() -> Optional[Decimal]:
+def wallet_usd(chain: Optional[str] = "base") -> Optional[Decimal]:
     """Spendable USD in the trading wallet, or None if it cannot be read.
 
     None is not zero. A payout must never be computed against an unreadable
@@ -94,7 +174,10 @@ def wallet_usd() -> Optional[Decimal]:
     for opposite actions, and only one of them is safe.
     """
     try:
-        from services.wallet_reconciliation import reconciled_wallet_snapshot
+        from services.wallet_reconciliation import (
+            effective_token_usd,
+            reconciled_wallet_snapshot,
+        )
         snapshot = reconciled_wallet_snapshot()
     except Exception:  # noqa: BLE001
         return None
@@ -102,19 +185,11 @@ def wallet_usd() -> Optional[Decimal]:
         return None
 
     # A STALE BALANCE IS AN UNREADABLE ONE.
-    #
-    # The snapshot reports its own age and says so in `fresh`/`status`. Sizing
-    # a transfer from a balance that was true half an hour ago can send money
-    # the wallet no longer has, and the failure surfaces as a reverted send
-    # after the payout row already exists.
     if snapshot.get("fresh") is False or str(snapshot.get("status") or "") == "stale":
         return None
 
-    # Stablecoins only. `total_usd` includes volatile holdings, and a payout
-    # sized against a token's quoted value would try to send dollars the
-    # wallet cannot produce without first selling the position -- which is a
-    # trade, not a transfer, and not something a payout may decide to make.
-    stable_symbols = {"USDC", "USDT", "DAI", "USDBC", "PYUSD", "USDS"}
+    target_chain = str(chain or "").strip().lower()
+    stable_symbols = {"USDC", "USDT", "DAI", "USDBC", "PYUSD", "USDS", "USDC.E"}
     stable_total = Decimal("0")
     found_any = False
     balances = snapshot.get("balances")
@@ -122,25 +197,40 @@ def wallet_usd() -> Optional[Decimal]:
         for row in balances:
             if not isinstance(row, dict):
                 continue
+            row_chain = str(row.get("chain") or "").strip().lower()
+            if target_chain and row_chain and row_chain != target_chain:
+                continue
             symbol = str(row.get("symbol") or row.get("asset") or "").upper()
             if symbol not in stable_symbols:
                 continue
+            qty_raw = row.get("quantity")
+            qty_val: Optional[float] = None
+            if qty_raw is not None:
+                try:
+                    qty_val = float(qty_raw)
+                except (TypeError, ValueError):
+                    qty_val = None
+            raw_usd_val: Optional[float] = None
             for key in ("usd_value", "usd_amount", "value_usd", "usd"):
                 value = row.get(key)
                 if value is None:
                     continue
                 try:
-                    stable_total += Decimal(str(float(value)))
-                    found_any = True
+                    raw_usd_val = float(value)
                 except Exception:  # noqa: BLE001
-                    pass
+                    raw_usd_val = None
                 break
+            if qty_val is not None and qty_val > 0.0:
+                resolved = effective_token_usd(symbol, qty_val, raw_usd_val if raw_usd_val is not None else 0.0)
+                stable_total += Decimal(str(round(resolved, 8)))
+                found_any = True
+            elif raw_usd_val is not None:
+                stable_total += Decimal(str(raw_usd_val))
+                found_any = True
 
     if found_any:
         return stable_total
 
-    # No per-row stable figure available. Falling back to total_usd would
-    # overstate what can be sent, so report "cannot read" instead.
     return None
 
 

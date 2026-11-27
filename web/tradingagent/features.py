@@ -98,9 +98,15 @@ def closed_round_trips(since_sec: float = 86400 * 14,
     Read from ``trade_outcomes`` -- the book of record -- rather than from the
     event log, so the money figures are the ones the receipts support.
     """
+    import os
+
     rows: List[Dict[str, Any]] = []
+    env_db = os.getenv("TRADING_DB_PATH")
+    target_db = Path(env_db) if env_db and DB == (ROOT / "storage" / "trading_cache.db") else Path(DB)
+    if not target_db.exists():
+        return rows
     try:
-        conn = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+        conn = sqlite3.connect(f"file:{target_db.as_posix()}?mode=ro", uri=True)
     except Exception:  # noqa: BLE001
         return rows
 
@@ -108,6 +114,27 @@ def closed_round_trips(since_sec: float = 86400 * 14,
         density = _tick_density(conn, since_sec)
         chaos_cache: Dict[str, Dict[str, Any]] = {}
         cutoff = time.time() - since_sec
+        verified_live_oids: Optional[set[str]] = None
+        verified_live_tids: Optional[set[str]] = None
+        try:
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trading_ops'").fetchone():
+                verified_live_oids = set()
+                verified_live_tids = set()
+                for (op_det,) in conn.execute("SELECT details FROM trading_ops WHERE status='live-exit'"):
+                    try:
+                        op_d = json.loads(op_det) if op_det else {}
+                    except Exception:  # noqa: BLE001
+                        continue
+                    if isinstance(op_d, dict):
+                        txh = str(op_d.get("tx_hash") or "").strip()
+                        if len(txh) == 66 and txh.startswith("0x"):
+                            if op_d.get("outcome_id"):
+                                verified_live_oids.add(str(op_d["outcome_id"]))
+                            if op_d.get("trade_id"):
+                                verified_live_tids.add(str(op_d["trade_id"]))
+        except Exception:  # noqa: BLE001
+            verified_live_oids = None
+            verified_live_tids = None
 
         conn.row_factory = sqlite3.Row
         for row in conn.execute(
@@ -131,6 +158,20 @@ def closed_round_trips(since_sec: float = 86400 * 14,
                 payload = {}
             if not isinstance(payload, dict):
                 payload = {}
+            if str(payload.get("annulled") or "").lower() in ("1", "true", "yes"):
+                continue
+
+            is_live_row = str(row["wallet"] or "").lower() == "live"
+            if is_live_row and verified_live_oids is not None:
+                direct_tx = str(payload.get("tx_hash") or payload.get("exit_tx_hash") or "").strip()
+                oid_s = str(row["outcome_id"] or "") if "outcome_id" in row.keys() else ""
+                tid_s = str(row["trade_id"] or "") if "trade_id" in row.keys() else ""
+                if not (
+                    (len(direct_tx) == 66 and direct_tx.startswith("0x"))
+                    or oid_s in verified_live_oids
+                    or (verified_live_tids is not None and tid_s in verified_live_tids)
+                ):
+                    continue
 
             ts = _safe_float(row["ts"]) or 0.0
             entry_ts = _safe_float(payload.get("entry_ts"))
@@ -158,14 +199,15 @@ def closed_round_trips(since_sec: float = 86400 * 14,
 
                 # --- knowable at entry ---
                 "hold_sec": hold,
-                "size_usd": qty,
+                "size_usd": notional,
+                "quantity": qty,
                 "notional_usd": notional,
                 "entry_price": entry,
                 "exit_price": exit_price,
                 "ticks_1h": density.get(symbol, 0.0),
                 "hour_of_day": int(time.gmtime(ts).tm_hour) if ts else None,
                 "day_of_week": int(time.gmtime(ts).tm_wday) if ts else None,
-                "is_live": str(row["wallet"] or "") == "live",
+                "is_live": is_live_row,
                 "is_stable_quote": str(row["quote_token"] or "").upper() in
                                    {"USDC", "USDT", "DAI", "USDBC"},
             }

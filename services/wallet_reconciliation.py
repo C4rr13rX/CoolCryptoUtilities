@@ -256,6 +256,8 @@ def reconciled_wallet_snapshot(wallet_alias: str = "guardian") -> Dict[str, Any]
 def request_wallet_refresh(*, minimum_interval_seconds: float = 45.0) -> bool:
     """Start one non-blocking on-chain reconciliation when the cache is old."""
     global _refresh_last_attempt
+    if str(os.getenv("REVENIR_READ_ONLY", "")).strip().lower() in {"1", "true", "yes", "on"}:
+        return False
     now = time.time()
     with _refresh_lock:
         if now - _refresh_last_attempt < max(5.0, minimum_interval_seconds):
