@@ -35,6 +35,30 @@
       </article>
     </section>
 
+    <section class="panel summary-grid" v-if="accounting.ghost || accounting.live">
+      <article class="summary-card ghost">
+        <span class="label">Ghost Simulated Equity</span>
+        <strong>{{ formatUsd(ghostAcct.simulated_equity ?? ghostAcct.balance) }}</strong>
+        <small>
+          Cash {{ formatUsd(ghostAcct.cash_balance ?? ghostAcct.balance) }} · Open {{ formatUsd(ghostAcct.exposure) }} ({{ ghostAcct.open || 0 }}) · Unrealized {{ formatSignedUsd(ghostAcct.unrealized_pnl) }}
+        </small>
+      </article>
+      <article class="summary-card ghost">
+        <span class="label">Ghost Realized P&amp;L ({{ ghostAcct.closed || 0 }} closed)</span>
+        <strong>{{ formatSignedUsd(ghostAcct.net_profit) }}</strong>
+        <small>
+          Gross {{ formatSignedUsd(ghostAcct.gross_profit) }} · Fees {{ formatUsd(ghostAcct.fee_cost ?? ghostAcct.fees) }} · Turnover {{ formatUsd(ghostAcct.turnover_usd) }}
+        </small>
+      </article>
+      <article class="summary-card live">
+        <span class="label">Settled Live On-Chain ({{ liveAcct.settled_closed ?? liveAcct.closed ?? 0 }} tx-verified)</span>
+        <strong>{{ formatSignedUsd(liveAcct.settled_net_profit ?? liveAcct.net_profit) }}</strong>
+        <small>
+          Gross {{ formatSignedUsd(liveAcct.settled_gross_profit ?? liveAcct.gross_profit) }} · Fees {{ formatUsd(liveAcct.settled_fee_cost ?? liveAcct.fee_cost) }} · Unverified {{ liveAcct.unverified_closed ?? 0 }}
+        </small>
+      </article>
+    </section>
+
     <section class="panel flow-panel">
       <header>
         <h2>{{ t('bus.flow_title') }}</h2>
@@ -183,6 +207,9 @@ const refresh = async () => {
 onMounted(refresh);
 
 const available = computed(() => Boolean(payload.value?.available));
+const accounting = computed(() => payload.value?.accounting || {});
+const ghostAcct = computed(() => accounting.value?.ghost || {});
+const liveAcct = computed(() => accounting.value?.live || {});
 const ghost = computed(() => payload.value?.ghost || { schedule: [], halted: false, risk_multiplier: 0 });
 const live = computed(() => payload.value?.live || { schedule: [], halted: false, ramp: {} });
 const summary = computed(() => payload.value?.summary || { bus_action_count: 0, bus_actions_pending: false });
@@ -214,6 +241,11 @@ const currencyFormatter = new Intl.NumberFormat(undefined, {
 });
 
 const formatUsd = (value?: number) => currencyFormatter.format(Number(value || 0));
+const formatSignedUsd = (value?: number) => {
+  const num = Number(value || 0);
+  const absStr = currencyFormatter.format(Math.abs(num));
+  return num > 0 ? `+${absStr}` : num < 0 ? `-${absStr}` : absStr;
+};
 const formatSize = (value?: number) => {
   const num = Number(value || 0);
   return num ? num.toFixed(4) : '—';

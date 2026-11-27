@@ -493,29 +493,14 @@ def _settled_live_outcomes_fallback(has_atf_context: bool = False) -> Dict[str, 
         con.execute("PRAGMA query_only = ON")
         con.row_factory = sqlite3.Row
         try:
-            by_oid: Dict[str, str] = {}
-            by_tid: Dict[str, str] = {}
-            for op in con.execute("SELECT details FROM trading_ops WHERE status='live-exit'").fetchall() or []:
-                try:
-                    det = json.loads(op["details"] or "{}")
-                except Exception:
-                    det = {}
-                if not isinstance(det, dict):
-                    continue
-                txh = str(det.get("tx_hash") or "").strip()
-                if not is_verified_tx_hash(txh):
-                    continue
-                oid = str(det.get("outcome_id") or "").strip()
-                tid = str(det.get("trade_id") or "").strip()
-                if oid:
-                    by_oid[oid] = txh
-                if tid and tid not in by_tid:
-                    by_tid[tid] = txh
-
             rows = con.execute(
                 "SELECT outcome_id, trade_id, ts, wallet, status, net_profit, details "
                 "FROM trade_outcomes WHERE status='closed'"
             ).fetchall() or []
+            staged = []
+            needs_tx_lookup = False
+            min_ts = float("inf")
+            max_ts = 0.0
             for r in rows:
                 try:
                     det = json.loads(r["details"] or "{}")
@@ -523,17 +508,57 @@ def _settled_live_outcomes_fallback(has_atf_context: bool = False) -> Dict[str, 
                     det = {}
                 if not isinstance(det, dict):
                     det = {}
+                if str(det.get("annulled") or "").lower() in ("1", "true", "yes"):
+                    continue
                 mode = str(det.get("mode") or r["wallet"] or "").strip().lower()
                 if mode != "live":
                     continue
+                direct_tx = str(det.get("tx_hash") or det.get("exit_tx_hash") or "").strip()
+                ts_val = _f(r["ts"])
+                if not is_verified_tx_hash(direct_tx):
+                    needs_tx_lookup = True
+                    if ts_val > 0.0:
+                        min_ts = min(min_ts, ts_val)
+                        max_ts = max(max_ts, ts_val)
+                staged.append((r, det, direct_tx, ts_val))
+
+            by_oid: Dict[str, str] = {}
+            by_tid: Dict[str, str] = {}
+            if staged and needs_tx_lookup:
+                try:
+                    if min_ts <= max_ts and max_ts > 0.0:
+                        op_rows = con.execute(
+                            "SELECT details FROM trading_ops WHERE status='live-exit' AND ts >= ? AND ts <= ?",
+                            (min_ts - 86400.0, max_ts + 86400.0),
+                        ).fetchall() or []
+                    else:
+                        op_rows = con.execute("SELECT details FROM trading_ops WHERE status='live-exit'").fetchall() or []
+                except sqlite3.OperationalError:
+                    op_rows = con.execute("SELECT details FROM trading_ops WHERE status='live-exit'").fetchall() or []
+                for op in op_rows:
+                    try:
+                        det = json.loads(op["details"] or "{}")
+                    except Exception:
+                        det = {}
+                    if not isinstance(det, dict):
+                        continue
+                    txh = str(det.get("tx_hash") or "").strip()
+                    if not is_verified_tx_hash(txh):
+                        continue
+                    oid = str(det.get("outcome_id") or "").strip()
+                    tid = str(det.get("trade_id") or "").strip()
+                    if oid:
+                        by_oid[oid] = txh
+                    if tid and tid not in by_tid:
+                        by_tid[tid] = txh
+
+            for r, det, direct_tx, ts_val in staged:
                 oid = str(r["outcome_id"] or "").strip()
                 tid = str(r["trade_id"] or "").strip()
-                direct_tx = str(det.get("tx_hash") or det.get("exit_tx_hash") or "").strip()
                 matched_tx = direct_tx if is_verified_tx_hash(direct_tx) else (by_oid.get(oid) or by_tid.get(tid) or "")
                 if not is_verified_tx_hash(matched_tx):
                     continue
                 raw_sid = str(det.get("strategy_id") or "").strip()
-                ts_val = _f(r["ts"])
                 sid = raw_sid or ("atf_static" if (has_atf_context and ts_val <= _EARLY_ATF_LIVE_MAX_TS) else "unclassified")
                 profit = _f(r["net_profit"])
                 bucket = out.setdefault(

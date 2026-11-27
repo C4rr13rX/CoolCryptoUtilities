@@ -126,9 +126,10 @@ class MultiWalletManager:
             logger.warning("multi-wallet: failed to load mnemonics: %s", exc)
             return wallets
 
-        # Migration: if MNEMONIC exists but MNEMONIC_0 does not, copy it.
+        # Migration: if MNEMONIC exists but MNEMONIC_0 does not, copy it (skip write in read-only mode).
         if "MNEMONIC" in settings and "MNEMONIC_0" not in settings:
-            self._save_mnemonic(user, 0, settings["MNEMONIC"])
+            if str(os.environ.get("REVENIR_READ_ONLY", "")).strip().lower() not in {"1", "true", "yes", "on"}:
+                self._save_mnemonic(user, 0, settings["MNEMONIC"])
             settings["MNEMONIC_0"] = settings["MNEMONIC"]
 
         idx = 0

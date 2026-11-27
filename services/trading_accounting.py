@@ -93,16 +93,26 @@ def is_verified_tx_hash(value: Any) -> bool:
 
 def summarize_settled_live_cursor(cur: Any) -> Dict[str, Any]:
     """Join closed live trade_outcomes against 66-char tx-verified live-exit ops."""
-    cur.execute(
-        """
-        SELECT outcome_id, trade_id, entry_price, exit_price, quantity,
-               gross_profit, fee_cost, net_profit, details
-        FROM trade_outcomes
-        WHERE wallet='live' AND status='closed'
-        """
-    )
-    outcomes = [dict(r) for r in (cur.fetchall() or [])]
-    if not outcomes:
+    try:
+        cur.execute(
+            """
+            SELECT outcome_id, trade_id, ts, entry_price, exit_price, quantity,
+                   gross_profit, fee_cost, net_profit, details
+            FROM trade_outcomes
+            WHERE wallet='live' AND status='closed'
+            """
+        )
+    except Exception:
+        cur.execute(
+            """
+            SELECT outcome_id, trade_id, entry_price, exit_price, quantity,
+                   gross_profit, fee_cost, net_profit, details
+            FROM trade_outcomes
+            WHERE wallet='live' AND status='closed'
+            """
+        )
+    raw_outcomes = [dict(r) for r in (cur.fetchall() or [])]
+    if not raw_outcomes:
         return {
             "settled_closed": 0,
             "unverified_closed": 0,
@@ -114,26 +124,71 @@ def summarize_settled_live_cursor(cur: Any) -> Dict[str, Any]:
             "settled_net_profit": 0.0,
         }
 
-    cur.execute("SELECT details FROM trading_ops WHERE status='live-exit'")
+    staged: list[tuple[Dict[str, Any], str]] = []
+    needs_tx_lookup = False
+    min_ts = float("inf")
+    max_ts = 0.0
+    for out in raw_outcomes:
+        raw_det = out.get("details")
+        try:
+            out_det = raw_det if isinstance(raw_det, dict) else json.loads(raw_det or "{}")
+        except Exception:
+            out_det = {}
+        if not isinstance(out_det, dict):
+            out_det = {}
+        if str(out_det.get("annulled") or "").lower() in ("1", "true", "yes"):
+            continue
+        direct_tx = str(out_det.get("tx_hash") or out_det.get("exit_tx_hash") or "").strip()
+        if not is_verified_tx_hash(direct_tx):
+            needs_tx_lookup = True
+            ts_val = _safe_float(out.get("ts"))
+            if ts_val > 0.0:
+                min_ts = min(min_ts, ts_val)
+                max_ts = max(max_ts, ts_val)
+        staged.append((out, direct_tx))
+
+    if not staged:
+        return {
+            "settled_closed": 0,
+            "unverified_closed": 0,
+            "settled_entry_turnover_usd": 0.0,
+            "settled_exit_turnover_usd": 0.0,
+            "settled_turnover_usd": 0.0,
+            "settled_gross_profit": 0.0,
+            "settled_fee_cost": 0.0,
+            "settled_net_profit": 0.0,
+        }
+
     by_outcome_id: Dict[str, str] = {}
     by_trade_id: Dict[str, str] = {}
-    for op_row in cur.fetchall() or []:
-        raw_det = op_row["details"] if hasattr(op_row, "keys") and "details" in op_row.keys() else op_row[0]
+    if needs_tx_lookup:
         try:
-            det = raw_det if isinstance(raw_det, dict) else json.loads(raw_det or "{}")
+            if math.isfinite(min_ts) and max_ts > 0.0:
+                cur.execute(
+                    "SELECT details FROM trading_ops WHERE status='live-exit' AND ts >= ? AND ts <= ?",
+                    (min_ts - 86400.0, max_ts + 86400.0),
+                )
+            else:
+                cur.execute("SELECT details FROM trading_ops WHERE status='live-exit'")
         except Exception:
-            det = {}
-        if not isinstance(det, dict):
-            continue
-        txh = str(det.get("tx_hash") or "").strip()
-        if not is_verified_tx_hash(txh):
-            continue
-        oid = str(det.get("outcome_id") or "").strip()
-        tid = str(det.get("trade_id") or "").strip()
-        if oid:
-            by_outcome_id[oid] = txh
-        if tid and tid not in by_trade_id:
-            by_trade_id[tid] = txh
+            cur.execute("SELECT details FROM trading_ops WHERE status='live-exit'")
+        for op_row in cur.fetchall() or []:
+            raw_det = op_row["details"] if hasattr(op_row, "keys") and "details" in op_row.keys() else op_row[0]
+            try:
+                det = raw_det if isinstance(raw_det, dict) else json.loads(raw_det or "{}")
+            except Exception:
+                det = {}
+            if not isinstance(det, dict):
+                continue
+            txh = str(det.get("tx_hash") or "").strip()
+            if not is_verified_tx_hash(txh):
+                continue
+            oid = str(det.get("outcome_id") or "").strip()
+            tid = str(det.get("trade_id") or "").strip()
+            if oid:
+                by_outcome_id[oid] = txh
+            if tid and tid not in by_trade_id:
+                by_trade_id[tid] = txh
 
     settled_closed = 0
     unverified_closed = 0
@@ -142,17 +197,9 @@ def summarize_settled_live_cursor(cur: Any) -> Dict[str, Any]:
     gross = 0.0
     fees = 0.0
     net = 0.0
-    for out in outcomes:
+    for out, direct_tx in staged:
         oid = str(out.get("outcome_id") or "").strip()
         tid = str(out.get("trade_id") or "").strip()
-        raw_det = out.get("details")
-        try:
-            out_det = raw_det if isinstance(raw_det, dict) else json.loads(raw_det or "{}")
-        except Exception:
-            out_det = {}
-        direct_tx = ""
-        if isinstance(out_det, dict):
-            direct_tx = str(out_det.get("tx_hash") or out_det.get("exit_tx_hash") or "").strip()
         matched_tx = (
             direct_tx if is_verified_tx_hash(direct_tx)
             else (by_outcome_id.get(oid) or by_trade_id.get(tid) or "")

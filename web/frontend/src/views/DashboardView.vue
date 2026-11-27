@@ -138,12 +138,24 @@
             <span>Open</span>
             <strong class="text-warn">{{ ghostSummary.pending }}</strong>
           </div>
+          <div class="stat-line">
+            <span>Simulated equity / cash</span>
+            <strong>{{ ghostSummary.equity }} / {{ ghostSummary.cash }}</strong>
+          </div>
+          <div class="stat-line">
+            <span>Open exposure / unrealized</span>
+            <strong>{{ ghostSummary.exposure }} ({{ ghostSummary.unrealized }})</strong>
+          </div>
+          <div class="stat-line">
+            <span>Gross / fees / turnover</span>
+            <strong>{{ ghostSummary.gross }} / {{ ghostSummary.fees }} / {{ ghostSummary.turnover }}</strong>
+          </div>
         </div>
         <div class="trade-card">
           <h3>{{ t('dashboard.live_trading') }}</h3>
           <div class="stat-line">
-            <span>{{ t('dashboard.executions') }}</span>
-            <strong>{{ liveSummary.total }}</strong>
+            <span>{{ t('dashboard.executions') }} (tx-verified)</span>
+            <strong>{{ liveSummary.settled }} / {{ liveSummary.total }}</strong>
           </div>
           <div class="stat-line">
             <span>Closed profitable</span>
@@ -156,6 +168,14 @@
           <div class="stat-line">
             <span>Open</span>
             <strong class="text-warn">{{ liveSummary.pending }}</strong>
+          </div>
+          <div class="stat-line">
+            <span>Realized net (gross / fees)</span>
+            <strong>{{ liveSummary.net }} ({{ liveSummary.gross }} / {{ liveSummary.fees }})</strong>
+          </div>
+          <div class="stat-line">
+            <span>Settled turnover</span>
+            <strong>{{ liveSummary.turnover }}</strong>
           </div>
         </div>
       </div>
@@ -260,13 +280,28 @@ const recentTrades = computed(() => {
   return trades.filter((trade: any) => trade.symbol && trade.symbol !== 'MODEL').slice(0, 12);
 });
 
+function formatSignedCurrency(val: any): string {
+  const num = Number(val ?? 0);
+  const absStr = currencyFormatter.format(Math.abs(num));
+  return num > 0 ? `+${absStr}` : num < 0 ? `-${absStr}` : absStr;
+}
+
 function outcomeSummary(mode: 'ghost' | 'live') {
   const summary = store.dashboard?.accounting?.[mode] || {};
   return {
     total: Number(summary.total || 0),
+    settled: Number(summary.settled_closed ?? summary.closed ?? 0),
     success: Number(summary.profitable || 0),
     failed: Number(summary.unprofitable || 0),
     pending: Number(summary.open || 0),
+    equity: currencyFormatter.format(Number(summary.simulated_equity ?? summary.balance ?? 0)),
+    cash: currencyFormatter.format(Number(summary.cash_balance ?? summary.balance ?? 0)),
+    exposure: currencyFormatter.format(Number(summary.exposure ?? 0)),
+    unrealized: formatSignedCurrency(summary.unrealized_pnl ?? 0),
+    gross: formatSignedCurrency(summary.settled_gross_profit ?? summary.gross_profit ?? 0),
+    fees: currencyFormatter.format(Number(summary.settled_fee_cost ?? summary.fee_cost ?? summary.fees ?? 0)),
+    net: formatSignedCurrency(summary.settled_net_profit ?? summary.net_profit ?? 0),
+    turnover: currencyFormatter.format(Number(summary.settled_turnover_usd ?? summary.turnover_usd ?? 0)),
   };
 }
 

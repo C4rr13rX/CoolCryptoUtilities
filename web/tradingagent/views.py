@@ -75,15 +75,25 @@ class StatusView(APIView):
             },
             "counts": {
                 "constraints_active": Constraint.objects.filter(
-                    status=Constraint.Status.ACTIVE).count(),
+                    status=Constraint.Status.ACTIVE
+                ).exclude(rule__startswith="EDGEFORGE GA ").count(),
                 "constraints_proposed": Constraint.objects.filter(
-                    status=Constraint.Status.PROPOSED).count(),
+                    status=Constraint.Status.PROPOSED
+                ).exclude(rule__startswith="EDGEFORGE GA ").count(),
                 "experiments_ghost": Experiment.objects.filter(
-                    status=Experiment.Status.GHOST).count(),
+                    status=Experiment.Status.GHOST
+                ).exclude(hypothesis__startswith="EdgeForge ").count(),
                 "experiments_live": Experiment.objects.filter(
-                    status=Experiment.Status.LIVE).count(),
+                    status=Experiment.Status.LIVE
+                ).exclude(hypothesis__startswith="EdgeForge ").count(),
                 "recoveries_active": LossRecovery.objects.filter(
                     status=LossRecovery.Status.ACTIVE).count(),
+                "backtest_seeded_constraints": Constraint.objects.filter(
+                    rule__startswith="EDGEFORGE GA "
+                ).count(),
+                "backtest_seeded_experiments": Experiment.objects.filter(
+                    hypothesis__startswith="EdgeForge "
+                ).count(),
             },
         }, status=status.HTTP_200_OK)
 

@@ -5561,7 +5561,10 @@ class TrainingPipeline:
             focus_chain_list.insert(0, focus_chain)
         chain_stats: Dict[str, Dict[str, Any]] = {}
         try:
-            from services.wallet_reconciliation import reconciled_wallet_snapshot
+            from services.wallet_reconciliation import (
+                effective_token_usd,
+                reconciled_wallet_snapshot,
+            )
             wallet_snapshot = reconciled_wallet_snapshot(wallet)
             balances = wallet_snapshot.get("balances") or []
             balance_fresh = bool(wallet_snapshot.get("fresh"))
@@ -5587,9 +5590,14 @@ class TrainingPipeline:
                 "error": str(exc),
             }
         for row in balances:
-            chain = str(row["chain"] or "").lower()
-            symbol = str(row["symbol"] or row["token"] or "").upper()
-            usd_val = float(row["usd_amount"] or 0.0)
+            chain = str(row.get("chain") or "").lower()
+            symbol = str(row.get("symbol") or row.get("token") or "").upper()
+            raw_usd_val = float(row.get("usd_amount", row.get("usd")) or 0.0)
+            try:
+                qty_val = float(row.get("quantity") or 0.0)
+            except (TypeError, ValueError):
+                qty_val = 0.0
+            usd_val = effective_token_usd(symbol, qty_val, raw_usd_val) if qty_val > 0.0 else max(0.0, raw_usd_val)
             holdings_total += 1
             stats = chain_stats.setdefault(
                 chain,

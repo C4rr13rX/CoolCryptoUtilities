@@ -637,17 +637,22 @@ def _code_staleness() -> str:
     import datetime as _dt
     import subprocess
 
-    def _sh(args, timeout=6.0):
-        proc = subprocess.run(
-            args,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            cwd=str(ROOT),
-        )
-        if proc.returncode != 0:
-            raise RuntimeError(f"rc={proc.returncode}")
-        return proc.stdout
+    def _sh(args, timeout=6.0, retries=0):
+        last_rc = 0
+        for attempt in range(retries + 1):
+            proc = subprocess.run(
+                args,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                cwd=str(ROOT),
+            )
+            if proc.returncode == 0:
+                return proc.stdout
+            last_rc = proc.returncode
+            if attempt < retries:
+                time.sleep(0.15)
+        raise RuntimeError(f"rc={last_rc}")
 
     try:
         out = _sh(["powershell", "-NoProfile", "-Command",
@@ -679,10 +684,10 @@ def _code_staleness() -> str:
         # that is red when it should be green trains every reader to ignore it,
         # which makes the next genuine 21-hour staleness shout into a room that
         # has learned not to listen -- strictly worse than no banner at all.
-        log = _sh(["git", "log", "--since", since, "--format=%h %s",
+        log = _sh(["git", "--no-optional-locks", "log", "--since", since, "--format=%h %s",
                    "--", "trading/", "services/", "main.py", "bot.py",
-                   "router_wallet.py"]).strip()
-        head = _sh(["git", "rev-parse", "--short", "HEAD"]).strip()
+                   "router_wallet.py"], retries=1).strip()
+        head = _sh(["git", "--no-optional-locks", "rev-parse", "--short", "HEAD"], retries=1).strip()
         if not head:
             return "  CODE: UNKNOWN -- could not read git HEAD"
     except Exception as exc:  # noqa: BLE001

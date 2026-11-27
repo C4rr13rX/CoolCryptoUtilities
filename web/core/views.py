@@ -132,9 +132,20 @@ class DashboardContextMixin:
         state = db.load_state() or {}
         accounting = trading_accounting_snapshot(db)
         readiness = _load_report(ROOT / "data/reports/live_readiness.json")
-        confusion = _load_report(Path("data/reports/confusion_eval.json"))
-        horizon = _load_report(Path("data/reports/horizon_profile.json"))
-        timeline = _load_report(Path("runtime/organism_timeline.json"))
+        if isinstance(readiness, dict) and isinstance(readiness.get("wallet_state"), dict):
+            try:
+                from services.wallet_reconciliation import reconciled_wallet_snapshot
+                from telemetry.views import reconcile_readiness_wallet_state
+
+                readiness["wallet_state"] = reconcile_readiness_wallet_state(
+                    readiness.get("wallet_state"),
+                    reconciled_wallet_snapshot("guardian"),
+                )
+            except Exception:
+                pass
+        confusion = _load_report(ROOT / "data/reports/confusion_eval.json")
+        horizon = _load_report(ROOT / "data/reports/horizon_profile.json")
+        timeline = _load_report(ROOT / "runtime/organism_timeline.json")
         timeline_frames = []
         raw_frames = timeline.get("snapshots") if isinstance(timeline, dict) else []
         if isinstance(raw_frames, list):

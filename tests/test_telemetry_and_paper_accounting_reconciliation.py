@@ -1616,5 +1616,333 @@ def test_theorems_features_mathaudit_bus_and_payouts_avoid_cold_trading_ops_over
         )
 
 
+@pytest.mark.django_db
+def test_tradingagent_excludes_edgeforge_backtest_flood_from_executed_performance_and_promotion(tmp_path, monkeypatch) -> None:
+    """EdgeForge OOS backtest ventures must never inflate performance_snapshot net_pl/trades_closed or unlock PromoteView risk tiers."""
+    import os
+    import django
+
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "coolcrypto_dashboard.settings")
+    django.setup()
+    _ensure_django_tables()
+
+    from rest_framework.test import APIRequestFactory, force_authenticate
+    from django.contrib.auth import get_user_model
+    from edgeforge import engine as ef_engine
+    from edgeforge import views as ef_views
+    from edgeforge.models import StrategyVenture
+    from services import strategy_registry
+    from tradingagent import engine as ta_engine
+    from tradingagent import views as ta_views
+    from tradingagent.models import AgentConfig, AgentRun, Constraint, Experiment, RiskTier
+
+    AgentRun.objects.all().delete()
+    Constraint.objects.all().delete()
+    Experiment.objects.all().delete()
+    cfg = AgentConfig.load()
+    cfg.tier = RiskTier.GHOST
+    cfg.save()
+
+    # 1. Existing backtest-seeded EdgeForge Experiment & Constraint rows (like the 282,542 rows in trading_cache.db)
+    Experiment.objects.create(
+        hypothesis="EdgeForge nonlinear_chaos on arbitrum:ARB-USDC (7d81dd9d39) nets > +0.36%/trade after fees",
+        metric="net_pl",
+        target=2.0,
+        min_trades=20,
+        status=Experiment.Status.CONFIRMED,
+        tier=RiskTier.GHOST,
+        ghost_trades=673,
+        ghost_net_pl=4.7896,
+    )
+    Constraint.objects.create(
+        kind=Constraint.Kind.ENTRY,
+        status=Constraint.Status.ACTIVE,
+        rule="EDGEFORGE GA [ARBITRUM:ARB-USDC]: Enter rapid Money-Button trade when Z > 1.5",
+        trades_under=673,
+        net_pl_under=4.7896,
+        win_rate_under=0.61,
+    )
+
+    perf = ta_engine.performance_snapshot()
+    assert perf["trades_closed"] == 0, f"Backtest-seeded EdgeForge Experiment inflated trades_closed: {perf}"
+    assert perf["net_pl"] == pytest.approx(0.0), f"Backtest-seeded EdgeForge Experiment inflated net_pl: {perf}"
+    assert perf["active_constraints"] == 0, f"Backtest-seeded EDGEFORGE GA Constraint inflated active_constraints: {perf}"
+    assert perf["backtest_seeded_experiments_excluded"] == 1
+
+    # PromoteView must refuse promotion (409) when only EdgeForge backtests exist
+    User = get_user_model()
+    user, _ = User.objects.get_or_create(username="promo_guard_user")
+    req_up = APIRequestFactory().post("/api/trading-agent/promote/", {"direction": "up"}, format="json")
+    force_authenticate(req_up, user=user)
+    resp_up = ta_views.PromoteView.as_view()(req_up)
+    assert resp_up.status_code == 409, f"PromoteView unlocked live tier off EdgeForge backtest OOS rows: {resp_up.data}"
+    assert AgentConfig.load().tier == RiskTier.GHOST
+
+    # 2. Newly promoted EdgeForge venture must initialize Experiment with 0 executed ghost trades and PROPOSED Constraint
+    venture = StrategyVenture.objects.create(
+        signature="ef_sig_isolated_001",
+        worker_slot=1,
+        lineage_code="W1-G1",
+        generation=1,
+        variable_collection="micro_flow",
+        tactic_mode="rapid_reversion",
+        chains_tested=["base"],
+        best_chain="base",
+        best_symbol="WETH-USDC",
+        profitable_symbols=["WETH-USDC"],
+        formula_human="Z[micro_dip_rebound] > 1.5",
+        genome_payload={"vars": ["micro_dip_rebound"]},
+        is_profitable=True,
+        status=StrategyVenture.Status.PROFITABLE,
+        clip_usd=0.50,
+        hold_bars=3,
+        estimated_hold_seconds=180,
+        take_profit_pct=0.012,
+        stop_loss_pct=0.008,
+        money_button_compatible=True,
+        roundtrip_fee_pct=0.004,
+        train_trades=40,
+        oos_trades=32,
+        oos_win_rate=0.65,
+        gross_return_mean=0.008,
+        net_return_after_fees=0.004,
+        net_profit_usd=0.64,
+        profit_factor=1.8,
+        sharpe_ratio=2.1,
+        max_drawdown_pct=0.02,
+        holdout_t_stat=2.4,
+    )
+    monkeypatch.setattr(strategy_registry, "REGISTRY_PATH", tmp_path / "reg.json")
+    monkeypatch.setattr(ef_engine, "DISCOVERED_RULES_PATH", tmp_path / "disc.json")
+    monkeypatch.setattr(ef_engine, "MONEY_BUTTON_OVERRIDES_PATH", tmp_path / "mb.json")
+    targets = ef_engine.promote_venture_to_pipeline(venture)
+    assert "tradingagent:Experiment" in targets
+    new_exp = Experiment.objects.filter(hypothesis__contains="ef_sig_iso").first()
+    assert new_exp is not None
+    assert new_exp.ghost_trades == 0, f"promote_venture_to_pipeline stamped OOS backtest trades into ghost_trades: {new_exp.ghost_trades}"
+    assert new_exp.ghost_net_pl == pytest.approx(0.0)
+
+    # 3. EdgeSearchStatusView GET under REVENIR_READ_ONLY=1 must not spawn workers or create lineage rows
+    monkeypatch.setenv("REVENIR_READ_ONLY", "1")
+    spawned = []
+    monkeypatch.setattr(ef_views.COORDINATOR, "ensure_worker_lineages", lambda: spawned.append("lineages"))
+    req_ef = APIRequestFactory().get("/api/edge-search/status/")
+    resp_ef = ef_views.EdgeSearchStatusView.as_view()(req_ef)
+    assert resp_ef.status_code == 200
+    assert spawned == [], f"EdgeSearchStatusView mutated lineages under REVENIR_READ_ONLY=1: {spawned}"
+
+
+def test_bus_schedule_surfaces_state_ghost_positions_with_market_marks_and_reconciles_transition_plan_wallet(
+    tmp_path, monkeypatch
+) -> None:
+    """BusScheduleView must merge open ghost positions from kv_store state when missing from newest 12 organism_snapshots, price them at market_stream mark, and reconcile stale $18.1865 transition_plan deployable_stable_usd."""
+    import os
+    import django
+
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "coolcrypto_dashboard.settings")
+    django.setup()
+
+    from rest_framework.test import APIRequestFactory
+    from telemetry import views as tv
+
+    monkeypatch.setenv("PYTEST_CURRENT_TEST", "bus_state_pos_and_tp_wallet")
+    monkeypatch.setattr(tv, "_recent_live_swaps_fast", lambda db=None: [])
+    monkeypatch.setattr(tv, "_ro_sqlite_json_kv", lambda db, key, default: default)
+    monkeypatch.setattr(tv, "_load_report", lambda path: {"ghost_collection_ready": True})
+    monkeypatch.setattr(
+        tv,
+        "strategy_readiness",
+        lambda include_lifetime=False: {
+            "strategies": [],
+            "ghost_ready_ids": ["atf_static"],
+            "live_ready_ids": [],
+            "ghost_ready": True,
+            "live_ready": False,
+            "is_live_trading": False,
+            "counts": {"total": 1, "ghost_ready": 1, "live_ready": 0},
+        },
+    )
+    # Snapshot is from another symbol's bot: positions={} (missing BANK-USDC), and transition_plan carries stale $18.1865 USDC / USDT dust
+    stale_tp = {
+        "wallet_state": {
+            "wallet": "guardian",
+            "focus_chain": "base",
+            "dust_threshold_usd": 0.05,
+            "stable_usd": 18.18649773,
+            "stable_usd_total": 18.18649773,
+            "capital_total_usd": 23.78159773,
+            "cached_capital_total_usd": 24.13789773,
+            "dust_tokens": ["USDT"],
+            "stable_deficit_usd": 0.0,
+            "native_buffer_gap_usd": 0.0,
+        },
+        "risk_flags": {
+            "halt_live": True,
+            "halt_reason": "ghost_validation_block",
+            "recommended_live_usd": 0.0,
+            "min_clip_usd": 0.25,
+            "deployable_stable_usd": 18.18649773,
+        },
+        "capital_plan": {
+            "wallet_stable_usd": 18.18649773,
+            "safe_live_bankroll_usd": 18.18649773,
+            "deployable_stable_usd": 18.18649773,
+            "live_ramp_schedule": {
+                "first_tranche_usd": 0.0,
+                "max_live_usd": 2.0,
+                "deployable_stable_usd": 18.18649773,
+                "first_tranche_cap_usd": 0.5,
+            },
+        },
+    }
+    monkeypatch.setattr(
+        tv,
+        "_cached_latest_snapshot",
+        lambda db=None: {
+            "timestamp": 1_800_000_000.0,
+            "scheduler": [
+                {
+                    "symbol": "BANK-USDC",
+                    "status": "active",
+                    "price": 0.0,
+                    "last_directive": {"action": "enter", "size": 100.0, "target_price": 0.000004, "strategy_id": "atf_static", "horizon": "5m"},
+                }
+            ],
+            "positions": {},
+            "transition_plan": stale_tp,
+        },
+    )
+    monkeypatch.setattr(
+        tv,
+        "_cached_state_positions",
+        lambda db=None: {
+            "BANK-USDC": {
+                "symbol": "BANK-USDC",
+                "mode": "ghost",
+                "strategy_id": "atf_static",
+                "horizon": "10m",
+                "entry_price": 0.00000400,
+                "size": 60000.0,
+                "entry_ts": 1_799_999_900.0,
+                "trade_id": "2:BANK-USDC:open_1",
+            }
+        },
+    )
+    monkeypatch.setattr(
+        tv,
+        "_cached_accounting",
+        lambda db=None: {
+            "ghost": {
+                "closed": 734,
+                "open": 1,
+                "exposure": 0.24,
+                "open_mark_value": 0.252,
+                "active_exposure": {"BANK-USDC": 0.24},
+                "active_mark_value": {"BANK-USDC": 0.252},
+                "unrealized_pnl": 0.012,
+                "net_profit": -7.3485,
+            },
+            "live": {"closed": 21, "open": 0, "net_profit": -0.1782},
+        },
+    )
+    monkeypatch.setattr(
+        tv,
+        "reconciled_wallet_snapshot",
+        lambda alias="guardian": {
+            "fresh": True,
+            "total_usd": 14.99461,
+            "cached_total_usd": 14.99461,
+            "balances": [
+                {"chain": "base", "symbol": "USDC", "quantity": "4.033782", "usd_amount": 4.033782},
+                {"chain": "base", "symbol": "USDT", "quantity": "5.009428", "usd_amount": 5.009428},
+                {"chain": "base", "symbol": "ETH", "quantity": "0.003214", "usd_amount": 5.5951},
+            ],
+        },
+    )
+    monkeypatch.setattr(tv, "get_db", lambda: SimpleNamespace())
+
+    resp = tv.BusScheduleView.as_view()(APIRequestFactory().get("/api/telemetry/bus/schedule/"))
+    assert resp.status_code == 200
+    ghost_sched = resp.data["ghost"]["schedule"]
+    hold_cards = [c for c in ghost_sched if c.get("symbol") == "BANK-USDC" and c.get("action") == "hold"]
+    assert len(hold_cards) == 1, f"Open state_positions BANK-USDC missing from BusScheduleView ghost.schedule: {ghost_sched}"
+    assert hold_cards[0]["usd_value"] == pytest.approx(0.252)
+    assert hold_cards[0]["pnl_pct"] == pytest.approx(5.0)
+    enter_dup = [c for c in ghost_sched if c.get("symbol") == "BANK-USDC" and c.get("action") == "enter"]
+    assert enter_dup == [], f"Duplicate enter directive kept alongside open BANK-USDC hold card: {enter_dup}"
+    assert resp.data["live"]["ramp"]["deployable_stable_usd"] == pytest.approx(9.04321), (
+        f"Stale $18.1865 deployable_stable_usd leaked into BusScheduleView live.ramp: {resp.data['live']['ramp']}"
+    )
+
+
+def test_accounting_skips_live_exit_scan_when_empty_excludes_json_annulled_and_graduation_uses_no_optional_locks(
+    tmp_path, monkeypatch
+) -> None:
+    """QueryOnlyAccountingDb must not scan trading_ops when no live outcomes need tx lookup, must exclude JSON-annulled live outcomes, and graduation_status._code_staleness must pass --no-optional-locks to git."""
+    import datetime as _dt
+    import subprocess
+    from scripts import graduation_status as gs
+    from services.trading_accounting import QueryOnlyAccountingDb
+
+    db_file = tmp_path / "acct_guard.db"
+    con = sqlite3.connect(str(db_file))
+    con.execute("CREATE TABLE kv_store (key TEXT PRIMARY KEY, value TEXT)")
+    con.execute("CREATE TABLE trading_ops (ts REAL, status TEXT, details TEXT)")
+    con.execute(
+        "CREATE TABLE trade_outcomes ("
+        "outcome_id TEXT PRIMARY KEY, trade_id TEXT, ts REAL, wallet TEXT, status TEXT, "
+        "entry_price REAL, exit_price REAL, quantity REAL, gross_profit REAL, fee_cost REAL, checkpoint REAL, net_profit REAL, details TEXT)"
+    )
+    tx_good = "0x" + ("ab" * 32)
+    tx_annulled = "0x" + ("cd" * 32)
+    # 1 settled live row carrying direct tx_hash, plus 1 closed row marked annulled=true in details JSON
+    con.execute(
+        "INSERT INTO trade_outcomes VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("oid_good", "tid_good", 1000.0, "live", "closed", 100.0, 101.0, 0.01, 0.01, 0.002, 0.0, 0.008, json.dumps({"tx_hash": tx_good})),
+    )
+    con.execute(
+        "INSERT INTO trade_outcomes VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("oid_ann", "tid_ann", 1005.0, "live", "closed", 100.0, 250.0, 0.01, 1.50, 0.002, 0.0, 1.498, json.dumps({"tx_hash": tx_annulled, "annulled": True})),
+    )
+    con.commit()
+    con.close()
+
+    executed_sql: list[str] = []
+    real_connect = sqlite3.connect
+
+    def _traced_connect(*args, **kwargs):
+        c = real_connect(*args, **kwargs)
+        c.set_trace_callback(executed_sql.append)
+        return c
+
+    monkeypatch.setattr("sqlite3.connect", _traced_connect)
+    qdb = QueryOnlyAccountingDb(db_file)
+    settled = qdb.settled_live_outcome_summary()
+    assert settled["settled_closed"] == 1, f"JSON-annulled live row was counted in settled_closed: {settled}"
+    assert settled["settled_net_profit"] == pytest.approx(0.008)
+    assert not any("FROM trading_ops" in q for q in executed_sql), (
+        f"settled_live_outcome_summary scanned trading_ops even though all non-annulled live rows had direct tx_hash: {executed_sql}"
+    )
+
+    # Check graduation_status._code_staleness passes --no-optional-locks and retries once on transient git lock rc!=0
+    git_calls: list[list[str]] = []
+
+    def _fake_run(args, **kwargs):
+        if args[0] == "powershell":
+            return subprocess.CompletedProcess(args, 0, stdout="2026-11-25 23:09:12\n", stderr="")
+        git_calls.append(list(args))
+        if len(git_calls) == 1:
+            return subprocess.CompletedProcess(args, 128, stdout="", stderr="fatal: Unable to create '.git/index.lock': File exists.")
+        if "rev-parse" in args:
+            return subprocess.CompletedProcess(args, 0, stdout="13c6e67\n", stderr="")
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", _fake_run)
+    banner = gs._code_staleness()
+    assert "CODE: FRESH" in banner, f"Transient git index.lock caused _code_staleness UNKNOWN: {banner}"
+    assert all("--no-optional-locks" in call for call in git_calls), f"git calls missing --no-optional-locks: {git_calls}"
+
+
+
 
 

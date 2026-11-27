@@ -155,8 +155,8 @@ def wallet_snapshot() -> Dict[str, Any]:
 
 
 def performance_snapshot() -> Dict[str, Any]:
-    """What the agent's own trades have actually done, separating LLM proposals from closed outcomes."""
-    from django.db.models import Sum
+    """What the agent's own trades have actually done, separating LLM proposals and OHLCV backtests from closed outcomes."""
+    from django.db.models import Q, Sum
 
     runs = AgentRun.objects.filter(status=AgentRun.Status.COMPLETED)
     agg = runs.aggregate(pl=Sum("net_pl"), opened=Sum("trades_opened"),
@@ -166,7 +166,12 @@ def performance_snapshot() -> Dict[str, Any]:
         opened=Sum("trades_opened"),
         closed=Sum("trades_closed"),
     )
-    exp_agg = Experiment.objects.aggregate(
+    backtest_exp_q = Q(hypothesis__startswith="EdgeForge ")
+    backtest_con_q = Q(rule__startswith="EDGEFORGE GA ")
+    backtest_exp_excluded = Experiment.objects.filter(backtest_exp_q).count()
+    backtest_con_excluded = Constraint.objects.filter(backtest_con_q).count()
+
+    exp_agg = Experiment.objects.exclude(backtest_exp_q).aggregate(
         g_trades=Sum("ghost_trades"),
         g_pl=Sum("ghost_net_pl"),
         l_trades=Sum("live_trades"),
@@ -188,9 +193,13 @@ def performance_snapshot() -> Dict[str, Any]:
         "proposed_trades_opened": int(agg.get("opened") or 0),
         "proposed_trades_closed": int(agg.get("closed") or 0),
         "active_constraints": Constraint.objects.filter(
-            status=Constraint.Status.ACTIVE).count(),
+            status=Constraint.Status.ACTIVE
+        ).exclude(backtest_con_q).count(),
         "running_experiments": Experiment.objects.filter(
-            status__in=[Experiment.Status.GHOST, Experiment.Status.LIVE]).count(),
+            status__in=[Experiment.Status.GHOST, Experiment.Status.LIVE]
+        ).exclude(backtest_exp_q).count(),
+        "backtest_seeded_experiments_excluded": backtest_exp_excluded,
+        "backtest_seeded_constraints_excluded": backtest_con_excluded,
     }
 
 
@@ -792,15 +801,15 @@ def sync_pipeline_feedback(run: Optional[AgentRun] = None, trades: Optional[List
         "directives_published": 0,
     }
     try:
-        # 1. Promote PROPOSED constraints that already have measured positive evidence
-        for c in Constraint.objects.filter(status=Constraint.Status.PROPOSED):
+        # 1. Promote PROPOSED constraints that already have measured positive evidence (excluding OHLCV backtest seeds)
+        for c in Constraint.objects.filter(status=Constraint.Status.PROPOSED).exclude(rule__startswith="EDGEFORGE GA "):
             if c.trades_under >= 10 and c.net_pl_under > 0.0 and c.win_rate_under >= 0.50:
                 c.status = Constraint.Status.ACTIVE
                 c.save(update_fields=["status", "updated_at"])
                 summary["constraints_promoted"] += 1
 
-        # 2. Check GHOST experiments ready to confirm on measured outcomes
-        for exp in Experiment.objects.filter(status=Experiment.Status.GHOST):
+        # 2. Check GHOST experiments ready to confirm on measured outcomes (excluding OHLCV backtest seeds)
+        for exp in Experiment.objects.filter(status=Experiment.Status.GHOST).exclude(hypothesis__startswith="EdgeForge "):
             if exp.ready_to_graduate:
                 exp.status = Experiment.Status.CONFIRMED
                 exp.concluded_at = timezone.now()

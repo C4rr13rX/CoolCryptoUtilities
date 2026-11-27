@@ -90,6 +90,50 @@ def reconcile_readiness_wallet_state(
     return ws
 
 
+def reconcile_transition_plan_wallet(
+    transition: Dict[str, Any] | None,
+    wallet_snapshot: Dict[str, Any] | None,
+) -> Dict[str, Any]:
+    """Reconcile stale stablecoin marks ($18.1865 USDC / $0 USDT dust) across transition_plan wallet_state, risk_flags, and capital_plan."""
+    tp = dict(transition or {})
+    snap = wallet_snapshot if isinstance(wallet_snapshot, dict) else {}
+    rows = snap.get("balances") if isinstance(snap.get("balances"), list) else []
+    if not tp or not rows:
+        return tp
+
+    ws_in = tp.get("wallet_state") if isinstance(tp.get("wallet_state"), dict) else {}
+    reconciled_ws = reconcile_readiness_wallet_state(ws_in, snap)
+    if ws_in:
+        tp["wallet_state"] = reconciled_ws
+
+    focus_stable = _safe_float(reconciled_ws.get("stable_usd"))
+    stable_deficit = _safe_float(reconciled_ws.get("stable_deficit_usd"))
+    native_gap = _safe_float(reconciled_ws.get("native_buffer_gap_usd"))
+    deployable_stable = round(max(0.0, focus_stable - stable_deficit - native_gap), 6)
+
+    if isinstance(tp.get("risk_flags"), dict):
+        rf = dict(tp["risk_flags"])
+        if "deployable_stable_usd" in rf:
+            rf["deployable_stable_usd"] = deployable_stable
+        tp["risk_flags"] = rf
+
+    if isinstance(tp.get("capital_plan"), dict):
+        cp = dict(tp["capital_plan"])
+        if "wallet_stable_usd" in cp:
+            cp["wallet_stable_usd"] = round(focus_stable, 6)
+        if "deployable_stable_usd" in cp:
+            cp["deployable_stable_usd"] = deployable_stable
+        if "safe_live_bankroll_usd" in cp:
+            cp["safe_live_bankroll_usd"] = deployable_stable
+        if isinstance(cp.get("live_ramp_schedule"), dict):
+            ramp = dict(cp["live_ramp_schedule"])
+            if "deployable_stable_usd" in ramp:
+                ramp["deployable_stable_usd"] = deployable_stable
+            cp["live_ramp_schedule"] = ramp
+        tp["capital_plan"] = cp
+    return tp
+
+
 #: A report older than this is not a reading, it is a memory. The dashboard
 #: must say so rather than present it as current state.
 REPORT_STALE_AFTER_SEC = float(os.getenv("TELEMETRY_REPORT_STALE_SEC", "600"))
@@ -373,29 +417,14 @@ def _settled_live_by_strategy(has_atf_context: bool = False) -> Dict[str, Dict[s
         con = _open_query_only_sqlite(db_file, timeout=1.5)
         con.row_factory = __import__("sqlite3").Row
         try:
-            by_oid: Dict[str, str] = {}
-            by_tid: Dict[str, str] = {}
-            for op in con.execute("SELECT details FROM trading_ops WHERE status='live-exit'").fetchall() or []:
-                try:
-                    det = json.loads(op["details"] or "{}")
-                except Exception:
-                    det = {}
-                if not isinstance(det, dict):
-                    continue
-                txh = str(det.get("tx_hash") or "").strip()
-                if not is_verified_tx_hash(txh):
-                    continue
-                oid = str(det.get("outcome_id") or "").strip()
-                tid = str(det.get("trade_id") or "").strip()
-                if oid:
-                    by_oid[oid] = txh
-                if tid and tid not in by_tid:
-                    by_tid[tid] = txh
-
             rows = con.execute(
                 "SELECT outcome_id, trade_id, ts, wallet, status, net_profit, details "
                 "FROM trade_outcomes WHERE status='closed'"
             ).fetchall() or []
+            staged = []
+            needs_tx_lookup = False
+            min_ts = float("inf")
+            max_ts = 0.0
             for r in rows:
                 try:
                     det = json.loads(r["details"] or "{}")
@@ -403,17 +432,57 @@ def _settled_live_by_strategy(has_atf_context: bool = False) -> Dict[str, Dict[s
                     det = {}
                 if not isinstance(det, dict):
                     det = {}
+                if str(det.get("annulled") or "").lower() in ("1", "true", "yes"):
+                    continue
                 mode = str(det.get("mode") or r["wallet"] or "").strip().lower()
                 if mode != "live":
                     continue
+                direct_tx = str(det.get("tx_hash") or det.get("exit_tx_hash") or "").strip()
+                ts_val = _safe_float(r["ts"])
+                if not is_verified_tx_hash(direct_tx):
+                    needs_tx_lookup = True
+                    if ts_val > 0.0:
+                        min_ts = min(min_ts, ts_val)
+                        max_ts = max(max_ts, ts_val)
+                staged.append((r, det, direct_tx, ts_val))
+
+            by_oid: Dict[str, str] = {}
+            by_tid: Dict[str, str] = {}
+            if staged and needs_tx_lookup:
+                try:
+                    if min_ts <= max_ts and max_ts > 0.0:
+                        op_rows = con.execute(
+                            "SELECT details FROM trading_ops WHERE status='live-exit' AND ts >= ? AND ts <= ?",
+                            (min_ts - 86400.0, max_ts + 86400.0),
+                        ).fetchall() or []
+                    else:
+                        op_rows = con.execute("SELECT details FROM trading_ops WHERE status='live-exit'").fetchall() or []
+                except Exception:
+                    op_rows = con.execute("SELECT details FROM trading_ops WHERE status='live-exit'").fetchall() or []
+                for op in op_rows:
+                    try:
+                        det = json.loads(op["details"] or "{}")
+                    except Exception:
+                        det = {}
+                    if not isinstance(det, dict):
+                        continue
+                    txh = str(det.get("tx_hash") or "").strip()
+                    if not is_verified_tx_hash(txh):
+                        continue
+                    oid = str(det.get("outcome_id") or "").strip()
+                    tid = str(det.get("trade_id") or "").strip()
+                    if oid:
+                        by_oid[oid] = txh
+                    if tid and tid not in by_tid:
+                        by_tid[tid] = txh
+
+            for r, det, direct_tx, ts_val in staged:
                 oid = str(r["outcome_id"] or "").strip()
                 tid = str(r["trade_id"] or "").strip()
-                direct_tx = str(det.get("tx_hash") or det.get("exit_tx_hash") or "").strip()
                 matched_tx = direct_tx if is_verified_tx_hash(direct_tx) else (by_oid.get(oid) or by_tid.get(tid) or "")
                 if not is_verified_tx_hash(matched_tx):
                     continue
                 raw_sid = str(det.get("strategy_id") or "").strip()
-                ts_val = _safe_float(r["ts"])
                 sid = raw_sid or ("atf_static" if (has_atf_context and ts_val <= _EARLY_ATF_LIVE_MAX_TS) else "unclassified")
                 profit = _safe_float(r["net_profit"])
                 bucket = out.setdefault(sid, {"trades": 0, "wins": 0, "losses": 0, "total_profit": 0.0})
@@ -743,16 +812,17 @@ def build_dashboard_summary(*, request_refresh: bool = True) -> Dict[str, Any]:
         confusion = _load_report(ROOT / "data/reports/confusion_matrices.json")
         transition = confusion.get("transition_plan") if isinstance(confusion, dict) else {}
     transition = transition if isinstance(transition, dict) else {}
+    wallet_name = str((transition.get("wallet_state") or {}).get("wallet") or "guardian")
+    wallet_snapshot = reconciled_wallet_snapshot(wallet_name)
+    if request_refresh and not wallet_snapshot.get("fresh"):
+        request_wallet_refresh()
+    transition = reconcile_transition_plan_wallet(transition, wallet_snapshot)
     capital_plan = transition.get("capital_plan") if isinstance(transition, dict) else {}
     capital_plan = capital_plan if isinstance(capital_plan, dict) else {}
     funding_gate = capital_plan.get("funding_gate") or (
         transition.get("risk_flags", {}).get("funding_gate")
         if isinstance(transition.get("risk_flags"), dict) else {}
     )
-    wallet_name = str((transition.get("wallet_state") or {}).get("wallet") or "guardian")
-    wallet_snapshot = reconciled_wallet_snapshot(wallet_name)
-    if request_refresh and not wallet_snapshot.get("fresh"):
-        request_wallet_refresh()
     if isinstance(live_readiness.get("wallet_state"), dict):
         live_readiness["wallet_state"] = reconcile_readiness_wallet_state(
             live_readiness.get("wallet_state"),
@@ -840,18 +910,21 @@ class PipelineReadinessView(APIView):
         if strategies["ghost_ready"] or strategies["live_ready"]:
             merged["_stale"] = False
             merged["_missing"] = False
+        wallet_snap = reconciled_wallet_snapshot("guardian")
         if isinstance(merged.get("wallet_state"), dict):
             merged["wallet_state"] = reconcile_readiness_wallet_state(
                 merged.get("wallet_state"),
-                reconciled_wallet_snapshot("guardian"),
+                wallet_snap,
             )
+        effective_tp = transition or (confusion_meta.get("transition_plan") if confusion_meta else {})
+        effective_tp = reconcile_transition_plan_wallet(effective_tp, wallet_snap)
         payload = {
             "live_readiness": merged,
             "strategy_readiness": strategies,
             "confusion": confusion_meta.get("confusion") if confusion_meta else {},
             "decision_threshold": confusion_meta.get("decision_threshold") if confusion_meta else None,
             "horizon_profile": horizon.get("profile") if horizon else {},
-            "transition_plan": transition or (confusion_meta.get("transition_plan") if confusion_meta else {}),
+            "transition_plan": effective_tp,
         }
         timestamps = [
             readiness.get("updated_at") if isinstance(readiness, dict) else None,
@@ -906,6 +979,14 @@ class BusScheduleView(APIView):
             confusion = _load_report(ROOT / "data/reports/confusion_matrices.json")
             transition = confusion.get("transition_plan") if isinstance(confusion, dict) else {}
         transition = transition if isinstance(transition, dict) else {}
+        try:
+            bus_wallet_name = str((transition.get("wallet_state") or {}).get("wallet") or "guardian")
+            transition = reconcile_transition_plan_wallet(
+                transition,
+                reconciled_wallet_snapshot(bus_wallet_name),
+            )
+        except Exception:
+            pass
 
         risk_flags = transition.get("risk_flags") if isinstance(transition, dict) else {}
         readiness = _load_report(ROOT / "data/reports/live_readiness.json")
@@ -1009,12 +1090,31 @@ class BusScheduleView(APIView):
             if d.get("symbol")
         }
         accounting_snap = _cached_accounting(db)
-        open_positions = snapshot.get("positions") if isinstance(snapshot, dict) else {}
-        # Fallback: older/running engine snapshots project a slim position dict
-        # without horizon/strategy_id. The persisted ghost state keeps the full
-        # position dicts, so enrich from there when the snapshot lacks them —
-        # this makes the sell-high timeframe label work without an engine restart.
+        raw_open_positions = snapshot.get("positions") if isinstance(snapshot, dict) else {}
+        open_positions = dict(raw_open_positions) if isinstance(raw_open_positions, dict) else {}
+        # Fallback & merge: _cached_latest_snapshot reads only the newest 12
+        # per-symbol organism_snapshots, so open ghost positions on symbols not
+        # in those 12 rows live in kv_store state['ghost_trading']['positions'].
         state_positions = _cached_state_positions(db)
+        if isinstance(state_positions, dict):
+            existing_upper = {str(k or "").upper() for k in open_positions.keys()}
+            for st_sym, st_pos in state_positions.items():
+                st_key = str((st_pos.get("symbol") if isinstance(st_pos, dict) else None) or st_sym or "").upper()
+                if st_key and st_key not in existing_upper and isinstance(st_pos, dict):
+                    open_positions[st_key] = st_pos
+                    existing_upper.add(st_key)
+        ghost_active_marks = (
+            ((accounting_snap.get("ghost") or {}).get("active_mark_value"))
+            if isinstance(accounting_snap, dict)
+            else None
+        )
+        ghost_active_marks = ghost_active_marks if isinstance(ghost_active_marks, dict) else {}
+        live_active_marks = (
+            ((accounting_snap.get("live") or {}).get("active_mark_value"))
+            if isinstance(accounting_snap, dict)
+            else None
+        )
+        live_active_marks = live_active_marks if isinstance(live_active_marks, dict) else {}
         closed_ghost_tids: set[str] = set()
         if isinstance(open_positions, dict) and open_positions:
             cand_tids = sorted({
@@ -1052,23 +1152,31 @@ class BusScheduleView(APIView):
                 if not symbol:
                     continue
                 fallback = state_positions.get(symbol, {})
-                size = _safe_float(pos.get("size"))
-                entry_price = _safe_float(pos.get("entry_price"))
-                mark_price = price_by_symbol.get(symbol) or entry_price
+                size = _safe_float(pos.get("size") or fallback.get("size"))
+                entry_price = _safe_float(pos.get("entry_price") or fallback.get("entry_price"))
+                pos_mode = str(pos.get("mode") or fallback.get("mode") or "ghost").lower()
+                strategy_id = str(pos.get("strategy_id") or fallback.get("strategy_id") or "")
+                is_live_pos = pos_mode == "live" or (strategy_id and strategy_id in live_approved_sids)
+                mark_val_map = live_active_marks if is_live_pos else ghost_active_marks
+                acct_mark_val = _safe_float(mark_val_map.get(symbol))
+                acct_mark_px = (acct_mark_val / size) if (size > 0.0 and acct_mark_val > 0.0) else 0.0
+                mark_price = (
+                    acct_mark_px
+                    or price_by_symbol.get(symbol)
+                    or _safe_float(pos.get("mark_price") or pos.get("last_price") or fallback.get("mark_price") or fallback.get("last_price"))
+                    or entry_price
+                )
                 pnl_pct = (
                     round((mark_price - entry_price) / entry_price * 100.0, 4)
                     if entry_price > 0 and mark_price > 0
                     else 0.0
                 )
-                strategy_id = str(pos.get("strategy_id") or fallback.get("strategy_id") or "")
                 horizon = (
                     pos.get("horizon")
                     or fallback.get("horizon")
                     or (strategy_id.split("@")[-1] if "@" in strategy_id else "")
                     or "open"
                 )
-                pos_mode = str(pos.get("mode") or fallback.get("mode") or "ghost").lower()
-                is_live_pos = pos_mode == "live" or (strategy_id and strategy_id in live_approved_sids)
                 if not is_live_pos:
                     pos_tid = str(pos.get("trade_id") or fallback.get("trade_id") or "").strip()
                     if pos_tid and pos_tid in closed_ghost_tids:
@@ -1155,11 +1263,14 @@ class BusScheduleView(APIView):
                 )
 
         valid_ghost_exit_symbols = open_ghost_symbols | atf_position_symbols | set(state_positions.keys())
+        held_ghost_symbols = open_ghost_symbols | atf_position_symbols
         for g_item in pending_ghost_route_directives:
-            if str(g_item.get("action") or "").strip().lower() == "exit":
-                g_sym = str(g_item.get("symbol") or "").strip().upper()
-                if g_sym not in valid_ghost_exit_symbols:
-                    continue
+            g_act = str(g_item.get("action") or "").strip().lower()
+            g_sym = str(g_item.get("symbol") or "").strip().upper()
+            if g_act == "exit" and g_sym not in valid_ghost_exit_symbols:
+                continue
+            if g_act == "enter" and g_sym in held_ghost_symbols:
+                continue
             ghost_schedule.append(g_item)
 
         for action in atf_pending_actions:

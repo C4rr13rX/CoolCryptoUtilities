@@ -217,16 +217,26 @@ class EdgeSearchStatusView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request: Request, *args, **kwargs) -> Response:
-        cfg = EdgeSearchConfig.load()
-        COORDINATOR.ensure_worker_lineages()
-
-        # Keep EdgeForge GA workers isolated in their own OS subprocess so Waitress's
-        # Python GIL stays 100% free for sub-15ms HTTP serving.
         import os
         from .worker_daemon import ensure_external_worker_running, read_external_worker_state
 
+        read_only = str(os.getenv("REVENIR_READ_ONLY", "")).strip().lower() in {"1", "true", "yes", "on"}
+        if read_only:
+            cfg = EdgeSearchConfig.objects.first() or EdgeSearchConfig(chains=list(SUPPORTED_CHAINS))
+        else:
+            cfg = EdgeSearchConfig.load()
+            COORDINATOR.ensure_worker_lineages()
+
+        # Keep EdgeForge GA workers isolated in their own OS subprocess so Waitress's
+        # Python GIL stays 100% free for sub-15ms HTTP serving.
         ext_state = read_external_worker_state()
-        if cfg.enabled and not ext_state.get("running") and not COORDINATOR.running and "PYTEST_CURRENT_TEST" not in os.environ:
+        if (
+            not read_only
+            and cfg.enabled
+            and not ext_state.get("running")
+            and not COORDINATOR.running
+            and "PYTEST_CURRENT_TEST" not in os.environ
+        ):
             ext_state = ensure_external_worker_running()
 
         if ext_state.get("running") and not COORDINATOR.running:
@@ -235,6 +245,12 @@ class EdgeSearchStatusView(APIView):
             total_bars_loaded = int(ext_state.get("total_bars_loaded") or 0)
             workers_running = True
             evals_per_min = float(ext_state.get("evaluations_per_min") or 0.0)
+        elif read_only:
+            chain_counts = dict(getattr(CORPUS, "_chain_counts", {}) or {})
+            total_pairs_loaded = int(getattr(CORPUS, "total_pairs_loaded", 0) or 0)
+            total_bars_loaded = int(getattr(CORPUS, "total_bars_loaded", 0) or 0)
+            workers_running = bool(COORDINATOR.running or ext_state.get("running"))
+            evals_per_min = COORDINATOR.throughput_per_minute()
         else:
             chain_counts = CORPUS.ensure_loaded(
                 chains=cfg.chains or SUPPORTED_CHAINS,

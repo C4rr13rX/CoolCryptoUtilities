@@ -132,11 +132,38 @@ class WalletStateSnapshotView(APIView):
 
     def get(self, request: Request, *args, **kwargs) -> Response:
         snapshot = load_wallet_state()
-        from services.wallet_reconciliation import reconciled_wallet_snapshot, request_wallet_refresh
+        from services.wallet_reconciliation import (
+            effective_token_usd,
+            reconciled_wallet_snapshot,
+            request_wallet_refresh,
+        )
 
         reconciliation = reconciled_wallet_snapshot("guardian")
         snapshot = dict(snapshot or {})
         snapshot["reconciliation"] = reconciliation
+        raw_balances = (
+            reconciliation.get("balances")
+            if isinstance(reconciliation.get("balances"), list) and reconciliation.get("balances")
+            else (snapshot.get("balances") if isinstance(snapshot.get("balances"), list) else [])
+        )
+        reconciled_balances = []
+        for row in raw_balances:
+            if not isinstance(row, dict):
+                continue
+            item = dict(row)
+            try:
+                qty = float(item.get("quantity") or 0.0)
+            except (TypeError, ValueError):
+                qty = 0.0
+            try:
+                raw_usd = float(item.get("usd", item.get("usd_amount", 0.0)) or 0.0)
+            except (TypeError, ValueError):
+                raw_usd = 0.0
+            fixed_usd = effective_token_usd(item.get("symbol"), qty, raw_usd) if qty > 0.0 else max(0.0, raw_usd)
+            item["usd"] = fixed_usd
+            item["usd_amount"] = fixed_usd
+            reconciled_balances.append(item)
+        snapshot["balances"] = reconciled_balances
         snapshot["totals"] = dict(snapshot.get("totals") or {})
         snapshot["totals"]["cached_usd"] = reconciliation.get("cached_total_usd")
         snapshot["totals"]["usd"] = reconciliation.get("total_usd")
@@ -295,11 +322,37 @@ class MultiWalletListView(APIView):
                 "config": _multi_wallet_config(),
             }, status=status.HTTP_200_OK)
 
+        from services.wallet_reconciliation import effective_token_usd
+
         per_wallet: list[Dict[str, Any]] = []
         for w in wallets:
             try:
-                state = load_wallet_state(wallet_address=w.address)
+                state = dict(load_wallet_state(wallet_address=w.address) or {})
                 if (state.get("wallet") or "").lower() == w.address.lower():
+                    reconciled_rows = []
+                    reconciled_sum = 0.0
+                    for row in (state.get("balances") or []):
+                        if not isinstance(row, dict):
+                            continue
+                        item = dict(row)
+                        try:
+                            qty = float(item.get("quantity") or 0.0)
+                        except (TypeError, ValueError):
+                            qty = 0.0
+                        try:
+                            raw_usd = float(item.get("usd", item.get("usd_amount", 0.0)) or 0.0)
+                        except (TypeError, ValueError):
+                            raw_usd = 0.0
+                        fixed_usd = effective_token_usd(item.get("symbol"), qty, raw_usd) if qty > 0.0 else max(0.0, raw_usd)
+                        item["usd"] = fixed_usd
+                        item["usd_amount"] = fixed_usd
+                        reconciled_sum += fixed_usd
+                        reconciled_rows.append(item)
+                    state["balances"] = reconciled_rows
+                    if reconciled_rows:
+                        totals = dict(state.get("totals") or {})
+                        totals["usd"] = round(reconciled_sum, 6)
+                        state["totals"] = totals
                     state["wallet_index"] = w.index
                     per_wallet.append(state)
                 else:

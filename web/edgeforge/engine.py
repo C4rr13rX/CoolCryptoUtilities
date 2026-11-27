@@ -1279,12 +1279,12 @@ def promote_venture_to_pipeline(venture: Any) -> List[str]:
         if not Constraint.objects.filter(rule=rule_text).exists():
             Constraint.objects.create(
                 kind=Constraint.Kind.ENTRY,
-                status=Constraint.Status.ACTIVE,
+                status=Constraint.Status.PROPOSED,
                 rule=rule_text[:2000],
                 rationale=rationale_text[:2000],
-                trades_under=int(venture.oos_trades),
-                net_pl_under=float(venture.net_profit_usd),
-                win_rate_under=float(venture.oos_win_rate),
+                trades_under=0,
+                net_pl_under=0.0,
+                win_rate_under=0.0,
             )
             targets_updated.append("tradingagent:Constraint")
 
@@ -1300,8 +1300,8 @@ def promote_venture_to_pipeline(venture: Any) -> List[str]:
                 min_trades=20,
                 status=Experiment.Status.GHOST,
                 tier=RiskTier.GHOST,
-                ghost_trades=int(venture.oos_trades),
-                ghost_net_pl=float(venture.net_profit_usd),
+                ghost_trades=0,
+                ghost_net_pl=0.0,
                 max_loss_usd=1.0,
             )
             targets_updated.append("tradingagent:Experiment")
