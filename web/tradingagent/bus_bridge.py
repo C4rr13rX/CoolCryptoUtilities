@@ -55,34 +55,28 @@ def _resolve_db_path() -> Path:
     return Path(DB)
 
 
-def _position_book(conn) -> Optional[set]:
-    """Symbols the bot actually holds, or None if the book cannot be read.
-
-    Reads ``state['ghost_trading']['positions']`` (falling back to top-level
-    ``state['positions']`` only if ``ghost_trading`` is absent in a synthetic
-    fixture), and excludes already-closed ghost ``trade_id``s so zombie slots
-    never masquerade as active commitments.
-    """
+def _position_book_with_min_ts(conn) -> tuple[Optional[set], Optional[float]]:
+    """Active symbols from ``state['ghost_trading']['positions']`` plus earliest open ``entry_ts``."""
     try:
         row = conn.execute(
             "SELECT value FROM kv_store WHERE key = 'state'").fetchone()
     except Exception:  # noqa: BLE001
-        return None
+        return None, None
     if not row or not row[0]:
-        return None
+        return None, None
     try:
         state = json.loads(row[0])
     except Exception:  # noqa: BLE001
-        return None
+        return None, None
     if not isinstance(state, dict):
-        return None
+        return None, None
     gt = state.get("ghost_trading")
     if isinstance(gt, dict) and isinstance(gt.get("positions"), dict):
         positions = gt["positions"]
     elif isinstance(state.get("positions"), dict):
         positions = state["positions"]
     else:
-        return None
+        return None, None
 
     cand_tids = sorted({
         str(pos.get("trade_id") or "").strip()
@@ -107,13 +101,41 @@ def _position_book(conn) -> Optional[set]:
             closed_tids = set()
 
     active_syms: set[str] = set()
+    open_timestamps: List[float] = []
+    all_have_ts = True
     for sym, pos in positions.items():
         if isinstance(pos, dict) and str(pos.get("mode") or "ghost").lower() != "live":
             tid = str(pos.get("trade_id") or "").strip()
             if tid and tid in closed_tids:
                 continue
         active_syms.add(str(sym))
-    return active_syms
+        if isinstance(pos, dict):
+            raw_ts = pos.get("entry_ts") if pos.get("entry_ts") is not None else pos.get("ts")
+            try:
+                fts = float(raw_ts) if raw_ts is not None else 0.0
+            except (TypeError, ValueError):
+                fts = 0.0
+            if fts > 0.0:
+                open_timestamps.append(fts)
+            else:
+                all_have_ts = False
+        else:
+            all_have_ts = False
+
+    min_open_ts = min(open_timestamps) if (active_syms and all_have_ts and open_timestamps) else None
+    return active_syms, min_open_ts
+
+
+def _position_book(conn) -> Optional[set]:
+    """Symbols the bot actually holds, or None if the book cannot be read.
+
+    Reads ``state['ghost_trading']['positions']`` (falling back to top-level
+    ``state['positions']`` only if ``ghost_trading`` is absent in a synthetic
+    fixture), and excludes already-closed ghost ``trade_id``s so zombie slots
+    never masquerade as active commitments.
+    """
+    book, _ = _position_book_with_min_ts(conn)
+    return book
 
 
 def scheduled_commitments(window_sec: float = 86400) -> List[Dict[str, Any]]:
@@ -135,14 +157,37 @@ def scheduled_commitments(window_sec: float = 86400) -> List[Dict[str, Any]]:
         conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
         now = time.time()
 
-        # Entries within the window, and the exits that closed them. An entry
-        # with no later exit on the same symbol is still riding.
+        # THE BOOK IS THE TRUTH; CHECK IT BEFORE SCANNING THE LOG.
+        # When the persisted book parses and holds zero active positions, no
+        # commitment can survive filtering -- return immediately without
+        # touching trading_ops overflow pages.
+        book, min_open_ts = _position_book_with_min_ts(conn)
+        if book is not None and not book:
+            return out
+
+        cutoff = now - window_sec
+        if min_open_ts is not None:
+            cutoff = max(cutoff, min_open_ts - 60.0)
         entries: Dict[str, Dict[str, Any]] = {}
-        for ts, symbol, statusstr, details in conn.execute(
+        if book is not None:
+            sym_list = sorted(book)
+            sym_ph = ",".join("?" * len(sym_list))
+            op_rows = conn.execute(
+                f"SELECT ts, symbol, status, details FROM trading_ops "
+                f"WHERE status IN ('ghost-entry', 'ghost-exit', 'live-entry', 'live-exit') "
+                f"AND ts > ? AND symbol IN ({sym_ph}) ORDER BY ts",
+                (cutoff, *sym_list),
+            ).fetchall()
+        else:
+            op_rows = conn.execute(
                 "SELECT ts, symbol, status, details FROM trading_ops "
-                "WHERE ts > ? AND (status LIKE '%-entry' OR status LIKE '%-exit') "
-                "AND COALESCE(details, '') NOT LIKE '%tid_ghost_grad_%' "
-                "ORDER BY ts", (now - window_sec,)):
+                "WHERE status IN ('ghost-entry', 'ghost-exit', 'live-entry', 'live-exit') "
+                "AND ts > ? AND COALESCE(details, '') NOT LIKE '%tid_ghost_grad_%' "
+                "ORDER BY ts",
+                (cutoff,),
+            ).fetchall()
+
+        for ts, symbol, statusstr, details in op_rows:
             symbol = str(symbol or "")
             try:
                 payload = json.loads(details) if details else {}
@@ -166,38 +211,14 @@ def scheduled_commitments(window_sec: float = 86400) -> List[Dict[str, Any]]:
             else:
                 entries.pop(symbol, None)
 
-        # AN ENTRY IS ALSO CLEARED BY THINGS THAT ARE NOT AN EXIT.
-        #
-        # Reconstructing "still open" from entry-minus-exit rows misses every
-        # other way a position leaves the book, and those are the MAJORITY:
-        # the dark-feed sweep abandons a position without booking an exit (466
-        # abandonments in 24h, by design -- marking out against an 11-day-old
-        # price would fabricate the outcome), and slot releases and phantom
-        # drops do the same.
-        #
-        # Measured 2026-09-05: trading_ops showed 1130 of 1745 entries with no
-        # matching exit, and 26 symbols "held" for 218-344 hours, while the
-        # persisted position book held ZERO positions. The agent believed it
-        # was carrying PEPE 487 minutes past a 30-minute horizon and spent
-        # every one of 33 runs sweeping positions that did not exist -- so it
-        # considered only PEPE and CBZEC and never looked at a new token,
-        # while WALDO, ZZZ, KEYCAT, JACKET and CRUX all appeared on the feed.
-        for release_status in ("position-released", "position-abandoned-dark-feed",
-                               "live-position-dropped-phantom"):
-            for (symbol,) in conn.execute(
-                    "SELECT symbol FROM trading_ops WHERE ts > ? AND status = ?",
-                    (now - window_sec, release_status)):
-                entries.pop(str(symbol or ""), None)
+        if entries:
+            for release_status in ("position-released", "position-abandoned-dark-feed",
+                                   "live-position-dropped-phantom"):
+                for (symbol,) in conn.execute(
+                        "SELECT symbol FROM trading_ops WHERE status = ? AND ts > ?",
+                        (release_status, cutoff)):
+                    entries.pop(str(symbol or ""), None)
 
-        # THE BOOK IS THE TRUTH; THE LOG IS A NARRATIVE OF IT.
-        #
-        # Even with every release status accounted for, a reconstruction can
-        # only ever be as complete as the list of statuses someone remembered
-        # to enumerate. The persisted book is what the bot actually holds, so
-        # anything absent from it is not a commitment however its log rows
-        # read. Used as a FILTER rather than a source, because the book
-        # carries no horizon and this function's whole job is deadlines.
-        book = _position_book(conn)
         if book is not None:
             entries = {sym: rec for sym, rec in entries.items() if sym in book}
 
@@ -216,6 +237,9 @@ def scheduled_commitments(window_sec: float = 86400) -> List[Dict[str, Any]]:
             out.append(record)
     except Exception:
         pass
+    finally:
+        if conn is not None:
+            conn.close()
 
     out.sort(key=lambda r: (r.get("due_in_sec") is None, r.get("due_in_sec") or 0))
     return out

@@ -191,6 +191,65 @@ def algebra(actions: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
 
 # ----------------------------------------------------------- probability --
 
+def _kelly_fraction(prob_win: float, payoff_ratio: float) -> float:
+    mod = sys.modules.get("trading.metrics")
+    if mod is not None and hasattr(mod, "kelly_fraction"):
+        return float(mod.kelly_fraction(prob_win, payoff_ratio))
+    b = float(payoff_ratio)
+    p = float(prob_win)
+    if b <= -1.0 or b == 0.0:
+        return 0.0
+    return max(0.0, min(1.0, ((b + 1.0) * p - 1.0) / b))
+
+
+def _percentile_linear(sorted_vals: Sequence[float], q: float) -> float:
+    if not sorted_vals:
+        return 0.0
+    if len(sorted_vals) == 1:
+        return float(sorted_vals[0])
+    pos = (q / 100.0) * (len(sorted_vals) - 1)
+    lo = int(math.floor(pos))
+    hi = min(len(sorted_vals) - 1, lo + 1)
+    frac = pos - lo
+    return float(sorted_vals[lo] + frac * (sorted_vals[hi] - sorted_vals[lo]))
+
+
+def _distribution_report(values: Sequence[float]) -> Dict[str, float]:
+    mod = sys.modules.get("trading.metrics")
+    if mod is not None and hasattr(mod, "distribution_report"):
+        return dict(mod.distribution_report(values))
+    clean = [float(v) for v in values if math.isfinite(float(v))]
+    if not clean:
+        clean = [0.0]
+    n = len(clean)
+    mean = sum(clean) / n
+    std = math.sqrt(sum((x - mean) ** 2 for x in clean) / (n - 1)) if n > 1 else 0.0
+    if n > 2:
+        skew = (sum((x - mean) ** 3 for x in clean) / n) / (std ** 3 + 1e-9)
+        kurt = (sum((x - mean) ** 4 for x in clean) / n) / (std ** 4 + 1e-9) - 3.0
+    else:
+        skew = 0.0
+        kurt = 0.0
+    s = sorted(clean)
+    p05 = _percentile_linear(s, 5.0)
+    p50 = _percentile_linear(s, 50.0)
+    p95 = _percentile_linear(s, 95.0)
+    var95 = -p05
+    tail = [x for x in s if x <= p05]
+    es95 = -(sum(tail) / len(tail)) if tail else var95
+    return {
+        "mean": mean,
+        "std": std,
+        "skewness": skew,
+        "kurtosis": kurt,
+        "p05": p05,
+        "p50": p50,
+        "p95": p95,
+        "value_at_risk_95": var95,
+        "expected_shortfall_95": es95,
+    }
+
+
 def probability(returns: Sequence[float],
                 round_trip_cost: float = DEFAULT_ROUND_TRIP_COST) -> Dict[str, Any]:
     """Expected value of the next trade, and what Kelly justifies risking.
@@ -214,9 +273,7 @@ def probability(returns: Sequence[float],
     expectancy_net = expectancy - round_trip_cost
 
     try:
-        from trading.metrics import kelly_fraction
-
-        kelly = kelly_fraction(win_rate, payoff)
+        kelly = _kelly_fraction(win_rate, payoff)
     except Exception:
         kelly = 0.0
 
@@ -265,9 +322,7 @@ def statistics(returns: Sequence[float]) -> Dict[str, Any]:
     p_value = math.erfc(abs(t_stat) / math.sqrt(2.0))
 
     try:
-        from trading.metrics import distribution_report
-
-        dist = distribution_report(returns)
+        dist = _distribution_report(returns)
     except Exception:
         dist = {}
 
@@ -430,54 +485,44 @@ def full_audit(since_sec: float = 86400 * 7) -> Dict[str, Any]:
     open_override: Optional[int] = None
     has_outcomes = False
     try:
-        has_outcomes = bool(
-            conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trade_outcomes'").fetchone()
-        )
-        # Walk distinct statuses via index skip-scan (43 B-tree seeks <2ms on 39GB trading_ops)
-        distinct_statuses = [
+        tables_present = {
             str(r[0])
-            for r in conn.execute(
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            if r and r[0]
+        }
+        has_outcomes = "trade_outcomes" in tables_present
+        has_fills = "trade_fills" in tables_present
+        has_ops = "trading_ops" in tables_present
+        has_kv = "kv_store" in tables_present
+
+        # Single-query recursive B-tree status skip-scan + covering-index COUNT (0 overflow page reads)
+        if has_ops:
+            for st_name, cnt_val in conn.execute(
                 "WITH RECURSIVE st(s) AS ("
                 "  SELECT MIN(status) FROM trading_ops WHERE status IS NOT NULL "
                 "  UNION ALL "
                 "  SELECT (SELECT MIN(status) FROM trading_ops WHERE status > st.s) "
                 "  FROM st WHERE st.s IS NOT NULL"
-                ") SELECT s FROM st WHERE s IS NOT NULL"
-            ).fetchall()
-            if r and r[0] is not None
-        ]
-        for st_name in distinct_statuses:
-            cnt = int(
-                conn.execute(
-                    "SELECT COUNT(*) FROM trading_ops WHERE status = ? AND ts > ?",
-                    (st_name, cutoff),
-                ).fetchone()[0]
-                or 0
-            )
-            if cnt > 0:
-                counts[st_name] = cnt
+                ") SELECT s, (SELECT COUNT(*) FROM trading_ops WHERE status = st.s AND ts > ?) "
+                "FROM st WHERE s IS NOT NULL",
+                (cutoff,),
+            ).fetchall():
+                c_int = int(cnt_val or 0)
+                if st_name is not None and c_int > 0:
+                    counts[str(st_name)] = c_int
 
         if has_outcomes:
-            verified_oids: set[str] = set()
-            verified_tids: set[str] = set()
-            for (op_det,) in conn.execute("SELECT details FROM trading_ops WHERE status='live-exit'"):
-                try:
-                    d = json.loads(op_det) if op_det else {}
-                except Exception:
-                    continue
-                if isinstance(d, dict) and _TX66_RE.match(str(d.get("tx_hash") or "").strip()):
-                    if d.get("outcome_id"):
-                        verified_oids.add(str(d["outcome_id"]))
-                    if d.get("trade_id"):
-                        verified_tids.add(str(d["trade_id"]))
-
             conn.row_factory = sqlite3.Row
-            for r in conn.execute(
+            raw_outcomes = conn.execute(
                 "SELECT outcome_id, trade_id, wallet, entry_price, quantity, "
                 "gross_profit, fee_cost, net_profit, details "
                 "FROM trade_outcomes WHERE status='closed' AND ts > ? ORDER BY ts",
                 (cutoff,),
-            ):
+            ).fetchall()
+
+            parsed_outcomes = []
+            needs_live_tx_lookup = False
+            for r in raw_outcomes:
                 try:
                     det = json.loads(r["details"]) if r["details"] else {}
                 except Exception:
@@ -487,8 +532,27 @@ def full_audit(since_sec: float = 86400 * 7) -> Dict[str, Any]:
                 if str(det.get("annulled") or "").lower() in ("1", "true", "yes"):
                     continue
                 wallet = str(r["wallet"] or "").lower()
+                dtx = str(det.get("tx_hash") or det.get("exit_tx_hash") or "").strip()
+                if wallet == "live" and not _TX66_RE.match(dtx):
+                    needs_live_tx_lookup = True
+                parsed_outcomes.append((r, wallet, dtx))
+
+            verified_oids: set[str] = set()
+            verified_tids: set[str] = set()
+            if needs_live_tx_lookup and has_ops:
+                for (op_det,) in conn.execute("SELECT details FROM trading_ops WHERE status='live-exit'"):
+                    try:
+                        d = json.loads(op_det) if op_det else {}
+                    except Exception:
+                        continue
+                    if isinstance(d, dict) and _TX66_RE.match(str(d.get("tx_hash") or "").strip()):
+                        if d.get("outcome_id"):
+                            verified_oids.add(str(d["outcome_id"]))
+                        if d.get("trade_id"):
+                            verified_tids.add(str(d["trade_id"]))
+
+            for r, wallet, dtx in parsed_outcomes:
                 if wallet == "live":
-                    dtx = str(det.get("tx_hash") or det.get("exit_tx_hash") or "").strip()
                     oid_s = str(r["outcome_id"] or "")
                     tid_s = str(r["trade_id"] or "")
                     if not (_TX66_RE.match(dtx) or oid_s in verified_oids or tid_s in verified_tids):
@@ -512,7 +576,7 @@ def full_audit(since_sec: float = 86400 * 7) -> Dict[str, Any]:
                         ghost_fees.append(fc / notional)
                         ghost_nets.append(np_val / notional)
 
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='kv_store'").fetchone():
+        if has_kv:
             kv_row = conn.execute("SELECT value FROM kv_store WHERE key='state'").fetchone()
             if kv_row and kv_row[0]:
                 st_obj = json.loads(kv_row[0])
@@ -544,25 +608,52 @@ def full_audit(since_sec: float = 86400 * 7) -> Dict[str, Any]:
                             and str(p.get("trade_id") or "").strip() in closed_tids
                         )
                     )
+
         if has_outcomes:
-            for g_st in ("ghost-entry", "ghost-exit"):
-                raw_cnt = counts.get(g_st, 0)
-                if 0 < raw_cnt <= 500:
-                    clean_cnt = int(
-                        conn.execute(
-                            "SELECT COUNT(*) FROM trading_ops "
-                            "WHERE status = ? AND ts > ? AND COALESCE(details, '') NOT LIKE '%tid_ghost_grad_%'",
-                            (g_st, cutoff),
-                        ).fetchone()[0]
-                        or 0
-                    )
-                    if clean_cnt > 0:
-                        counts[g_st] = clean_cnt
-                    else:
-                        counts.pop(g_st, None)
-                elif raw_cnt > 500:
-                    # Strip synthetic GraduationCoordinator flood without scanning 39GB overflow pages
-                    counts[g_st] = len(ghost_usd) + ((open_override or 0) if g_st == "ghost-entry" else 0)
+            if has_fills:
+                # Reconcile genuine ghost-entry/ghost-exit counts from trade_fills (~2.4k rows total)
+                # without ever touching trading_ops overflow pages on the 10.96 GB DB.
+                fill_ge = 0
+                fill_gx = 0
+                for (f_det,) in conn.execute("SELECT details FROM trade_fills WHERE ts > ?", (cutoff,)):
+                    try:
+                        fd = json.loads(f_det) if f_det else {}
+                    except Exception:
+                        continue
+                    if not isinstance(fd, dict):
+                        continue
+                    mode = str(fd.get("mode") or "").lower()
+                    if mode == "ghost_entry":
+                        fill_ge += 1
+                    elif mode == "ghost_exit":
+                        fill_gx += 1
+                clean_gx = max(fill_gx, len(ghost_usd))
+                if fill_ge > 0:
+                    counts["ghost-entry"] = fill_ge
+                else:
+                    counts.pop("ghost-entry", None)
+                if clean_gx > 0:
+                    counts["ghost-exit"] = clean_gx
+                else:
+                    counts.pop("ghost-exit", None)
+            elif has_ops:
+                for g_st in ("ghost-entry", "ghost-exit"):
+                    raw_cnt = counts.get(g_st, 0)
+                    if 0 < raw_cnt <= 500:
+                        clean_cnt = int(
+                            conn.execute(
+                                "SELECT COUNT(*) FROM trading_ops "
+                                "WHERE status = ? AND ts > ? AND COALESCE(details, '') NOT LIKE '%tid_ghost_grad_%'",
+                                (g_st, cutoff),
+                            ).fetchone()[0]
+                            or 0
+                        )
+                        if clean_cnt > 0:
+                            counts[g_st] = clean_cnt
+                        else:
+                            counts.pop(g_st, None)
+                    elif raw_cnt > 500:
+                        counts[g_st] = len(ghost_usd) + ((open_override or 0) if g_st == "ghost-entry" else 0)
     except Exception:
         pass
     finally:

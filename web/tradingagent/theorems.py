@@ -373,47 +373,21 @@ def trades_with_features(since_sec: float = 86400 * 7) -> List[Dict[str, Any]]:
             conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trade_outcomes'").fetchone()
         )
         if has_outcomes:
-            verified_oids: Optional[set[str]] = None
-            verified_tids: Optional[set[str]] = None
-            entry_ts_by_tid: Dict[str, float] = {}
-            try:
-                if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trading_ops'").fetchone():
-                    verified_oids = set()
-                    verified_tids = set()
-                    for (op_det,) in conn.execute("SELECT details FROM trading_ops WHERE status='live-exit'"):
-                        try:
-                            d = _json.loads(op_det) if op_det else {}
-                        except Exception:
-                            continue
-                        if isinstance(d, dict):
-                            txh = str(d.get("tx_hash") or "").strip()
-                            if len(txh) == 66 and txh.startswith("0x"):
-                                if d.get("outcome_id"):
-                                    verified_oids.add(str(d["outcome_id"]))
-                                if d.get("trade_id"):
-                                    verified_tids.add(str(d["trade_id"]))
-                    for ets, edet in conn.execute(
-                        "SELECT ts, details FROM trading_ops "
-                        "WHERE ts > ? AND status IN ('ghost-entry', 'live-entry') "
-                        "AND COALESCE(details, '') NOT LIKE '%tid_ghost_grad_%'",
-                        (cutoff - 86400 * 7,),
-                    ):
-                        try:
-                            ed = _json.loads(edet) if edet else {}
-                        except Exception:
-                            continue
-                        if isinstance(ed, dict) and ed.get("trade_id"):
-                            entry_ts_by_tid[str(ed["trade_id"])] = float(ets or 0.0)
-            except Exception:
-                verified_oids = None
-                verified_tids = None
-
             conn.row_factory = _sqlite3.Row
-            for row in conn.execute(
+            raw_rows = conn.execute(
                 "SELECT outcome_id, trade_id, ts, wallet, symbol, entry_price, quantity, net_profit, details "
                 "FROM trade_outcomes WHERE status='closed' AND ts > ? ORDER BY ts",
                 (cutoff,),
-            ):
+            ).fetchall()
+            if not raw_rows:
+                return out
+
+            parsed_rows: List[Tuple[_sqlite3.Row, Dict[str, Any], bool, str, str, Optional[float]]] = []
+            needs_live_tx_lookup = False
+            missing_hold_tids: set[str] = set()
+            min_missing_ts: Optional[float] = None
+
+            for row in raw_rows:
                 try:
                     det = _json.loads(row["details"]) if row["details"] else {}
                 except Exception:
@@ -425,6 +399,113 @@ def trades_with_features(since_sec: float = 86400 * 7) -> List[Dict[str, Any]]:
                 is_live = str(row["wallet"] or "").lower() == "live"
                 oid_s = str(row["outcome_id"] or "")
                 tid_s = str(row["trade_id"] or "")
+                if is_live:
+                    dtx = str(det.get("tx_hash") or det.get("exit_tx_hash") or "").strip()
+                    if not (len(dtx) == 66 and dtx.startswith("0x")):
+                        needs_live_tx_lookup = True
+
+                ts_f = float(row["ts"] or 0.0)
+                ets_raw = det.get("entry_ts")
+                hold_sec: Optional[float] = None
+                if ets_raw is not None:
+                    try:
+                        hold_sec = max(0.0, ts_f - float(ets_raw))
+                    except (TypeError, ValueError):
+                        hold_sec = None
+                elif det.get("age_sec") is not None:
+                    try:
+                        hold_sec = max(0.0, float(det["age_sec"]))
+                    except (TypeError, ValueError):
+                        hold_sec = None
+                elif tid_s:
+                    missing_hold_tids.add(tid_s)
+                    if min_missing_ts is None or ts_f < min_missing_ts:
+                        min_missing_ts = ts_f
+
+                parsed_rows.append((row, det, is_live, oid_s, tid_s, hold_sec))
+
+            verified_oids: Optional[set[str]] = None
+            verified_tids: Optional[set[str]] = None
+            if needs_live_tx_lookup:
+                try:
+                    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trading_ops'").fetchone():
+                        verified_oids = set()
+                        verified_tids = set()
+                        for (op_det,) in conn.execute("SELECT details FROM trading_ops WHERE status='live-exit'"):
+                            try:
+                                d = _json.loads(op_det) if op_det else {}
+                            except Exception:
+                                continue
+                            if isinstance(d, dict):
+                                txh = str(d.get("tx_hash") or "").strip()
+                                if len(txh) == 66 and txh.startswith("0x"):
+                                    if d.get("outcome_id"):
+                                        verified_oids.add(str(d["outcome_id"]))
+                                    if d.get("trade_id"):
+                                        verified_tids.add(str(d["trade_id"]))
+                except Exception:
+                    verified_oids = None
+                    verified_tids = None
+
+            entry_ts_by_tid: Dict[str, float] = {}
+            if missing_hold_tids:
+                fill_cutoff = (min_missing_ts if min_missing_ts is not None else cutoff) - 86400 * 14
+                has_fills = False
+                try:
+                    has_fills = bool(
+                        conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trade_fills'").fetchone()
+                    )
+                    if has_fills:
+                        for fts, fdet in conn.execute(
+                            "SELECT ts, details FROM trade_fills WHERE ts > ? ORDER BY ts ASC",
+                            (fill_cutoff,),
+                        ):
+                            try:
+                                fd = _json.loads(fdet) if fdet else {}
+                            except Exception:
+                                continue
+                            if not isinstance(fd, dict):
+                                continue
+                            ftid = str(fd.get("trade_id") or "").strip()
+                            if ftid not in missing_hold_tids:
+                                continue
+                            leg = str(fd.get("leg") or "").lower()
+                            mode = str(fd.get("mode") or "").lower()
+                            if leg == "buy" or mode.endswith("entry") or ftid not in entry_ts_by_tid:
+                                if leg == "sell" or mode.endswith("exit"):
+                                    continue
+                                entry_ts_by_tid[ftid] = float(fts or 0.0)
+                except Exception:
+                    pass
+
+                still_missing = missing_hold_tids - set(entry_ts_by_tid.keys())
+                if still_missing and not has_fills:
+                    try:
+                        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trading_ops'").fetchone():
+                            op_cnt = int(
+                                conn.execute(
+                                    "SELECT COUNT(*) FROM trading_ops WHERE status IN ('ghost-entry', 'live-entry') AND ts > ?",
+                                    (cutoff - 86400 * 7,),
+                                ).fetchone()[0]
+                                or 0
+                            )
+                            if 0 < op_cnt <= 500:
+                                for ets, edet in conn.execute(
+                                    "SELECT ts, details FROM trading_ops "
+                                    "WHERE ts > ? AND status IN ('ghost-entry', 'live-entry') "
+                                    "AND COALESCE(details, '') NOT LIKE '%tid_ghost_grad_%'",
+                                    (cutoff - 86400 * 7,),
+                                ):
+                                    try:
+                                        ed = _json.loads(edet) if edet else {}
+                                    except Exception:
+                                        continue
+                                    if isinstance(ed, dict) and ed.get("trade_id"):
+                                        entry_ts_by_tid[str(ed["trade_id"])] = float(ets or 0.0)
+                    except Exception:
+                        pass
+
+            for row, det, is_live, oid_s, tid_s, hold_sec in parsed_rows:
                 if is_live and verified_oids is not None:
                     dtx = str(det.get("tx_hash") or det.get("exit_tx_hash") or "").strip()
                     if not (
@@ -442,19 +523,7 @@ def trades_with_features(since_sec: float = 86400 * 7) -> List[Dict[str, Any]]:
                 if ret != ret or ret in (float("inf"), float("-inf")):
                     continue
                 ts_f = float(row["ts"] or 0.0)
-                ets_raw = det.get("entry_ts")
-                hold_sec: Optional[float] = None
-                if ets_raw is not None:
-                    try:
-                        hold_sec = max(0.0, ts_f - float(ets_raw))
-                    except (TypeError, ValueError):
-                        hold_sec = None
-                elif det.get("age_sec") is not None:
-                    try:
-                        hold_sec = max(0.0, float(det["age_sec"]))
-                    except (TypeError, ValueError):
-                        hold_sec = None
-                elif tid_s in entry_ts_by_tid:
+                if hold_sec is None and tid_s in entry_ts_by_tid:
                     hold_sec = max(0.0, ts_f - entry_ts_by_tid[tid_s])
 
                 sym = str(row["symbol"] or "")

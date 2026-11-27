@@ -20,6 +20,21 @@ for p in (str(ROOT), str(WEB_ROOT)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+_DJANGO_MIGRATED = False
+
+
+def _ensure_django_tables() -> None:
+    """Ensure Django tables exist in :memory: when running under bare pytest without pytest-django."""
+    global _DJANGO_MIGRATED
+    if _DJANGO_MIGRATED:
+        return
+    from django.core.management import call_command
+    from django.db import connection
+
+    if "tradingagent_agentrun" not in set(connection.introspection.table_names()):
+        call_command("migrate", verbosity=0, interactive=False)
+    _DJANGO_MIGRATED = True
+
 
 def test_check_ghost_excludes_entry_arbitration_audit_rows_from_top_refusal(tmp_path, monkeypatch) -> None:
     """Step 3 GHOST must name the real gate refusing entries, not entry-arbitration audit traces."""
@@ -234,6 +249,7 @@ def test_agent_research_get_is_read_only_and_separates_unverified_tx_hashes_and_
 
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "coolcrypto_dashboard.settings")
     django.setup()
+    _ensure_django_tables()
 
     from rest_framework.test import APIRequestFactory
     from agentresearch import engine as ar_engine
@@ -317,6 +333,7 @@ def test_trading_agent_separates_unexecuted_proposals_from_closed_outcomes_and_d
 
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "coolcrypto_dashboard.settings")
     django.setup()
+    _ensure_django_tables()
 
     from rest_framework.test import APIRequestFactory, force_authenticate
     from tradingagent import engine as ta_engine
@@ -1392,6 +1409,7 @@ def test_bus_schedule_falls_back_to_confusion_transition_plan_and_reconciles_rea
 
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "coolcrypto_dashboard.settings")
     django.setup()
+    _ensure_django_tables()
 
     from rest_framework.test import APIRequestFactory
     from services import wallet_reconciliation
@@ -1466,6 +1484,137 @@ def test_bus_schedule_falls_back_to_confusion_transition_plan_and_reconciles_rea
     assert perf["trades_closed"] == 1
     assert perf["proposed_trades_opened"] == 7
     assert perf["proposed_trades_closed"] == 26
+
+
+@pytest.mark.parametrize("target_check", ["features", "theorems", "mathaudit", "bus_bridge", "payouts"])
+def test_theorems_features_mathaudit_bus_and_payouts_avoid_cold_trading_ops_overflow_scans(
+    tmp_path, monkeypatch, target_check: str
+) -> None:
+    """theorems.trades_with_features, features.closed_round_trips, mathaudit.full_audit, bus_bridge.scheduled_commitments, and payouts.realised_profit_since must resolve hold_sec/counts via trade_fills + trade_outcomes + kv_store without scanning trading_ops overflow pages."""
+    import os
+    from decimal import Decimal
+    import django
+
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "coolcrypto_dashboard.settings")
+    django.setup()
+
+    from payouts import engine as pay_engine
+    from tradingagent import bus_bridge
+    from tradingagent import features as ta_features
+    from tradingagent import mathaudit as ta_mathaudit
+    from tradingagent import theorems as ta_theorems
+
+    now = 1_800_000_000.0
+    db_file = tmp_path / f"cold_overflow_guard_{target_check}.db"
+    con = sqlite3.connect(str(db_file))
+    con.execute("CREATE TABLE kv_store (key TEXT PRIMARY KEY, value TEXT)")
+    con.execute("CREATE TABLE market_stream (ts REAL, symbol TEXT, chain TEXT, price REAL)")
+    con.execute("CREATE INDEX idx_market_stream_symbol_chain_ts ON market_stream(symbol, chain, ts)")
+    con.execute("CREATE TABLE trading_ops (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, wallet TEXT, chain TEXT, symbol TEXT, action TEXT, status TEXT, details TEXT)")
+    con.execute("CREATE INDEX idx_trading_ops_status_ts ON trading_ops(status, ts)")
+    con.execute("CREATE INDEX idx_trading_ops_ts ON trading_ops(ts)")
+    con.execute("CREATE TABLE trade_fills (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, chain TEXT, symbol TEXT, details TEXT)")
+    con.execute(
+        "CREATE TABLE trade_outcomes ("
+        "outcome_id TEXT PRIMARY KEY, trade_id TEXT, ts REAL, wallet TEXT, chain TEXT, symbol TEXT, "
+        "quote_token TEXT, entry_price REAL, exit_price REAL, quantity REAL, "
+        "gross_profit REAL, fee_cost REAL, net_profit REAL, status TEXT, details TEXT)"
+    )
+    con.execute("CREATE INDEX idx_trade_outcomes_ts ON trade_outcomes(ts)")
+    con.execute("CREATE INDEX idx_trade_outcomes_wallet_ts ON trade_outcomes(wallet, ts)")
+
+    con.execute("INSERT INTO kv_store VALUES ('state', ?)", (json.dumps({"ghost_trading": {"positions": {}}}),))
+    con.execute("INSERT INTO market_stream VALUES (?, 'WETH-USDT', 'base', 1750.0)", (now - 30,))
+
+    con.execute(
+        "INSERT INTO trade_fills(ts, chain, symbol, details) VALUES (?, 'base', 'WETH-USDT', ?)",
+        (now - 1020.0, json.dumps({"mode": "ghost_entry", "leg": "buy", "trade_id": "2:WETH-USDT:g_fill_1", "notional_usd": 0.25})),
+    )
+    con.execute(
+        "INSERT INTO trade_fills(ts, chain, symbol, details) VALUES (?, 'base', 'WETH-USDT', ?)",
+        (now - 120.0, json.dumps({"mode": "ghost_exit", "leg": "sell", "trade_id": "2:WETH-USDT:g_fill_1", "notional_usd": 0.242})),
+    )
+    con.execute(
+        "INSERT INTO trade_outcomes VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            "2:WETH-USDT:g_fill_1:exit:1", "2:WETH-USDT:g_fill_1", now - 120.0, "ghost", "base", "WETH-USDT", "USDT",
+            1750.0, 1744.4, 0.000142857, -0.0008, 0.0072, -0.0080, "closed",
+            json.dumps({"reason": "timed-exit", "mode": "ghost", "strategy_id": "atf_static", "accounting_version": 2}),
+        ),
+    )
+
+    for i in range(60):
+        tid = f"tid_ghost_grad_flood_{i:04d}"
+        con.execute(
+            "INSERT INTO trading_ops(ts, wallet, chain, symbol, action, status, details) VALUES (?, 'ghost', 'base', 'APE-USDC', 'enter', 'ghost-entry', ?)",
+            (now - 500 + i, json.dumps({"trade_id": tid, "entry_ts": now - 500 + i})),
+        )
+        con.execute(
+            "INSERT INTO trading_ops(ts, wallet, chain, symbol, action, status, details) VALUES (?, 'ghost', 'base', 'APE-USDC', 'exit', 'ghost-exit', ?)",
+            (now - 499 + i, json.dumps({"trade_id": tid, "profit": 12.5})),
+        )
+    con.execute(
+        "INSERT INTO trading_ops(ts, wallet, chain, symbol, action, status, details) VALUES (?, 'ghost', 'base', 'WETH-USDT', 'enter', 'ghost-entry', ?)",
+        (now - 1020.0, json.dumps({"trade_id": "2:WETH-USDT:g_fill_1"})),
+    )
+    con.execute(
+        "INSERT INTO trading_ops(ts, wallet, chain, symbol, action, status, details) VALUES (?, 'ghost', 'base', 'WETH-USDT', 'exit', 'ghost-exit', ?)",
+        (now - 120.0, json.dumps({"trade_id": "2:WETH-USDT:g_fill_1", "profit": -0.008})),
+    )
+    tx_live = "0x" + ("dd" * 32)
+    con.execute(
+        "INSERT INTO trading_ops(ts, wallet, chain, symbol, action, status, details) VALUES (?, 'live', 'base', 'WETH-USDC', 'exit', 'live-exit', ?)",
+        (now - 5000.0, json.dumps({"outcome_id": "old_live", "tx_hash": tx_live, "profit": -0.01})),
+    )
+    con.commit()
+    con.close()
+
+    executed_sql: list[str] = []
+    real_connect = sqlite3.connect
+
+    def _traced_connect(*args, **kwargs):
+        c = real_connect(*args, **kwargs)
+        c.set_trace_callback(executed_sql.append)
+        return c
+
+    monkeypatch.setattr("sqlite3.connect", _traced_connect)
+    monkeypatch.setattr(ta_features, "DB", db_file)
+    monkeypatch.setattr(ta_mathaudit, "DB", db_file)
+    monkeypatch.setattr(bus_bridge, "DB", db_file)
+    monkeypatch.setattr(pay_engine, "DB_PATH", db_file)
+    monkeypatch.setenv("TRADING_DB_PATH", str(db_file))
+    monkeypatch.setattr("time.time", lambda: now)
+
+    if target_check == "features":
+        f_rows = ta_features.closed_round_trips(3600, with_chaos=True)
+        assert len(f_rows) == 1
+        assert f_rows[0]["hold_sec"] == pytest.approx(900.0), f"features.closed_round_trips missed trade_fills hold_sec: {f_rows[0]}"
+        assert not any("FROM trading_ops" in q for q in executed_sql), f"features scanned trading_ops unnecessarily: {executed_sql}"
+    elif target_check == "theorems":
+        t_rows = ta_theorems.trades_with_features(3600)
+        assert len(t_rows) == 1
+        assert t_rows[0]["hold_sec"] == pytest.approx(900.0)
+        assert not any("FROM trading_ops" in q for q in executed_sql), f"theorems scanned trading_ops overflow pages: {executed_sql}"
+    elif target_check == "mathaudit":
+        audit = ta_mathaudit.full_audit(3600)
+        assert audit["ghost"]["n"] == 1
+        assert audit["algebra"]["by_status"].get("ghost-entry") == 1
+        assert audit["algebra"]["by_status"].get("ghost-exit") == 1
+        assert not any("NOT LIKE '%tid_ghost_grad_%'" in q for q in executed_sql), (
+            f"mathaudit executed cold NOT LIKE overflow scan on trading_ops: {executed_sql}"
+        )
+    elif target_check == "bus_bridge":
+        assert bus_bridge.scheduled_commitments(86400 * 30) == []
+        assert not any("FROM trading_ops" in q for q in executed_sql), (
+            f"bus_bridge scanned trading_ops despite 0 open positions in kv_store: {executed_sql}"
+        )
+    elif target_check == "payouts":
+        net, cnt, _ = pay_engine.realised_profit_since(now - 3600, now)
+        assert (net, cnt) == (Decimal("0"), 0)
+        assert not any("FROM trading_ops" in q for q in executed_sql), (
+            f"payouts scanned trading_ops live-exit on empty trade_outcomes window: {executed_sql}"
+        )
+
 
 
 

@@ -1,9 +1,11 @@
 """Compute what may be paid out, from trades that actually closed.
 
-The only input is ``live-exit`` rows in trading_ops: a position that closed on
-chain, with the realised profit recorded on it. Ghost exits are excluded --
-simulated profit is not money -- and open positions are excluded, because an
-unrealised gain is a price quote that can be gone before a transfer confirms.
+The authoritative source is closed ``wallet='live'`` rows in ``trade_outcomes``
+verified against 66-character ``0x...`` Base transaction hashes (on the outcome
+or its matching ``live-exit`` row in ``trading_ops``). Ghost exits and annulled
+rows are excluded -- simulated profit is not money -- and open positions are
+excluded, because an unrealised gain is a price quote that can be gone before a
+transfer confirms.
 
 The sum is NET. Losses inside the window subtract, so a wallet cannot pay out
 on its winners while quietly accumulating losers; that asymmetry is how a
@@ -67,43 +69,24 @@ def realised_profit_since(start_ts: float, end_ts: Optional[float] = None
     net = Decimal("0")
     count = 0
     try:
-        by_oid: Dict[str, str] = {}
-        by_tid: Dict[str, str] = {}
-        try:
-            for (op_details,) in conn.execute(
-                "SELECT details FROM trading_ops WHERE status = 'live-exit'"
-            ):
-                try:
-                    op_payload = json.loads(op_details) if op_details else {}
-                except Exception:  # noqa: BLE001
-                    continue
-                if not isinstance(op_payload, dict):
-                    continue
-                txh = str(op_payload.get("tx_hash") or "").strip()
-                if not _is_verified_tx(txh):
-                    continue
-                oid = str(op_payload.get("outcome_id") or "").strip()
-                tid = str(op_payload.get("trade_id") or "").strip()
-                if oid:
-                    by_oid[oid] = txh
-                if tid and tid not in by_tid:
-                    by_tid[tid] = txh
-        except sqlite3.OperationalError:
-            pass
-
         has_outcomes_table = bool(
             conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='trade_outcomes'"
             ).fetchone()
         )
         if has_outcomes_table:
-            rows = conn.execute(
+            raw_outcomes = conn.execute(
                 "SELECT outcome_id, trade_id, net_profit, details "
                 "FROM trade_outcomes "
                 "WHERE wallet = 'live' AND status = 'closed' AND ts >= ? AND ts < ?",
                 (float(start_ts), end),
-            )
-            for oid, tid, net_profit, details in rows:
+            ).fetchall()
+            if not raw_outcomes:
+                return net, count, end
+
+            staged: List[Tuple[str, str, Any, str]] = []
+            needs_live_tx_lookup = False
+            for oid, tid, net_profit, details in raw_outcomes:
                 if net_profit is None:
                     continue
                 try:
@@ -115,10 +98,43 @@ def realised_profit_since(start_ts: float, end_ts: Optional[float] = None
                 if str(det.get("annulled") or "").lower() in ("1", "true", "yes"):
                     continue
                 direct_tx = str(det.get("tx_hash") or det.get("exit_tx_hash") or "").strip()
+                if not _is_verified_tx(direct_tx):
+                    needs_live_tx_lookup = True
+                staged.append((str(oid or "").strip(), str(tid or "").strip(), net_profit, direct_tx))
+
+            if not staged:
+                return net, count, end
+
+            by_oid: Dict[str, str] = {}
+            by_tid: Dict[str, str] = {}
+            if needs_live_tx_lookup:
+                try:
+                    for (op_details,) in conn.execute(
+                        "SELECT details FROM trading_ops WHERE status = 'live-exit'"
+                    ):
+                        try:
+                            op_payload = json.loads(op_details) if op_details else {}
+                        except Exception:  # noqa: BLE001
+                            continue
+                        if not isinstance(op_payload, dict):
+                            continue
+                        txh = str(op_payload.get("tx_hash") or "").strip()
+                        if not _is_verified_tx(txh):
+                            continue
+                        oid_k = str(op_payload.get("outcome_id") or "").strip()
+                        tid_k = str(op_payload.get("trade_id") or "").strip()
+                        if oid_k:
+                            by_oid[oid_k] = txh
+                        if tid_k and tid_k not in by_tid:
+                            by_tid[tid_k] = txh
+                except sqlite3.OperationalError:
+                    pass
+
+            for oid_s, tid_s, net_profit, direct_tx in staged:
                 matched_tx = (
                     direct_tx
                     if _is_verified_tx(direct_tx)
-                    else (by_oid.get(str(oid or "").strip()) or by_tid.get(str(tid or "").strip()) or "")
+                    else (by_oid.get(oid_s) or by_tid.get(tid_s) or "")
                 )
                 if not _is_verified_tx(matched_tx):
                     continue

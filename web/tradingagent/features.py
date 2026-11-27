@@ -81,8 +81,14 @@ def _tick_density(conn, since_sec: float) -> Dict[str, float]:
     return out
 
 
-def _price_series(conn, symbol: str, limit: int = 400) -> List[float]:
+def _price_series(conn, symbol: str, limit: int = 400, chain: str = "") -> List[float]:
     try:
+        if chain:
+            rows = conn.execute(
+                "SELECT price FROM market_stream WHERE symbol = ? AND chain = ? AND price > 0 "
+                "ORDER BY ts DESC LIMIT ?", (symbol, chain, int(limit))).fetchall()
+            if rows:
+                return [float(r[0]) for r in reversed(rows) if r and r[0]]
         rows = conn.execute(
             "SELECT price FROM market_stream WHERE symbol = ? AND price > 0 "
             "ORDER BY ts DESC LIMIT ?", (symbol, int(limit))).fetchall()
@@ -114,44 +120,23 @@ def closed_round_trips(since_sec: float = 86400 * 14,
         density = _tick_density(conn, since_sec)
         chaos_cache: Dict[str, Dict[str, Any]] = {}
         cutoff = time.time() - since_sec
-        verified_live_oids: Optional[set[str]] = None
-        verified_live_tids: Optional[set[str]] = None
-        try:
-            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trading_ops'").fetchone():
-                verified_live_oids = set()
-                verified_live_tids = set()
-                for (op_det,) in conn.execute("SELECT details FROM trading_ops WHERE status='live-exit'"):
-                    try:
-                        op_d = json.loads(op_det) if op_det else {}
-                    except Exception:  # noqa: BLE001
-                        continue
-                    if isinstance(op_d, dict):
-                        txh = str(op_d.get("tx_hash") or "").strip()
-                        if len(txh) == 66 and txh.startswith("0x"):
-                            if op_d.get("outcome_id"):
-                                verified_live_oids.add(str(op_d["outcome_id"]))
-                            if op_d.get("trade_id"):
-                                verified_live_tids.add(str(op_d["trade_id"]))
-        except Exception:  # noqa: BLE001
-            verified_live_oids = None
-            verified_live_tids = None
-
         conn.row_factory = sqlite3.Row
-        for row in conn.execute(
-                "SELECT * FROM trade_outcomes WHERE status = 'closed' "
-                "AND ts > ? ORDER BY ts", (cutoff,)):
+        raw_outcomes = conn.execute(
+            "SELECT * FROM trade_outcomes WHERE status = 'closed' "
+            "AND ts > ? ORDER BY ts", (cutoff,)
+        ).fetchall()
+        if not raw_outcomes:
+            return rows
+
+        needs_live_tx_lookup = False
+        missing_hold_tids: set[str] = set()
+        min_missing_ts: Optional[float] = None
+        staged: List[tuple] = []
+
+        for row in raw_outcomes:
             net = _safe_float(row["net_profit"])
             if net is None:
                 continue
-
-            symbol = str(row["symbol"] or "")
-            entry = _safe_float(row["entry_price"]) or 0.0
-            exit_price = _safe_float(row["exit_price"]) or 0.0
-            qty = _safe_float(row["quantity"]) or 0.0
-            gross = _safe_float(row["gross_profit"])
-            fee = _safe_float(row["fee_cost"]) or 0.0
-            notional = entry * qty
-
             try:
                 payload = json.loads(row["details"]) if row["details"] else {}
             except Exception:  # noqa: BLE001
@@ -161,11 +146,88 @@ def closed_round_trips(since_sec: float = 86400 * 14,
             if str(payload.get("annulled") or "").lower() in ("1", "true", "yes"):
                 continue
 
+            row_keys = row.keys()
+            oid_s = str(row["outcome_id"] or "") if "outcome_id" in row_keys else ""
+            tid_s = str(row["trade_id"] or "") if "trade_id" in row_keys else ""
             is_live_row = str(row["wallet"] or "").lower() == "live"
+            if is_live_row:
+                direct_tx = str(payload.get("tx_hash") or payload.get("exit_tx_hash") or "").strip()
+                if not (len(direct_tx) == 66 and direct_tx.startswith("0x")):
+                    needs_live_tx_lookup = True
+
+            ts = _safe_float(row["ts"]) or 0.0
+            entry_ts = _safe_float(payload.get("entry_ts"))
+            hold = max(0.0, ts - entry_ts) if entry_ts else _safe_float(payload.get("age_sec"))
+            if hold is None and tid_s:
+                missing_hold_tids.add(tid_s)
+                if min_missing_ts is None or ts < min_missing_ts:
+                    min_missing_ts = ts
+
+            staged.append((row, payload, net, oid_s, tid_s, is_live_row, ts, hold))
+
+        verified_live_oids: Optional[set[str]] = None
+        verified_live_tids: Optional[set[str]] = None
+        if needs_live_tx_lookup:
+            try:
+                if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trading_ops'").fetchone():
+                    verified_live_oids = set()
+                    verified_live_tids = set()
+                    for (op_det,) in conn.execute("SELECT details FROM trading_ops WHERE status='live-exit'"):
+                        try:
+                            op_d = json.loads(op_det) if op_det else {}
+                        except Exception:  # noqa: BLE001
+                            continue
+                        if isinstance(op_d, dict):
+                            txh = str(op_d.get("tx_hash") or "").strip()
+                            if len(txh) == 66 and txh.startswith("0x"):
+                                if op_d.get("outcome_id"):
+                                    verified_live_oids.add(str(op_d["outcome_id"]))
+                                if op_d.get("trade_id"):
+                                    verified_live_tids.add(str(op_d["trade_id"]))
+            except Exception:  # noqa: BLE001
+                verified_live_oids = None
+                verified_live_tids = None
+
+        entry_ts_by_tid: Dict[str, float] = {}
+        if missing_hold_tids:
+            try:
+                if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trade_fills'").fetchone():
+                    fill_cutoff = (min_missing_ts if min_missing_ts is not None else cutoff) - 86400 * 14
+                    for fts, fdet in conn.execute(
+                        "SELECT ts, details FROM trade_fills WHERE ts > ? ORDER BY ts ASC",
+                        (fill_cutoff,),
+                    ):
+                        try:
+                            fd = json.loads(fdet) if fdet else {}
+                        except Exception:  # noqa: BLE001
+                            continue
+                        if not isinstance(fd, dict):
+                            continue
+                        ftid = str(fd.get("trade_id") or "").strip()
+                        if ftid not in missing_hold_tids:
+                            continue
+                        leg = str(fd.get("leg") or "").lower()
+                        mode = str(fd.get("mode") or "").lower()
+                        if leg == "sell" or mode.endswith("exit"):
+                            continue
+                        if leg == "buy" or mode.endswith("entry") or ftid not in entry_ts_by_tid:
+                            fts_val = _safe_float(fts)
+                            if fts_val is not None:
+                                entry_ts_by_tid[ftid] = fts_val
+            except Exception:  # noqa: BLE001
+                pass
+
+        for row, payload, net, oid_s, tid_s, is_live_row, ts, hold in staged:
+            symbol = str(row["symbol"] or "")
+            entry = _safe_float(row["entry_price"]) or 0.0
+            exit_price = _safe_float(row["exit_price"]) or 0.0
+            qty = _safe_float(row["quantity"]) or 0.0
+            gross = _safe_float(row["gross_profit"])
+            fee = _safe_float(row["fee_cost"]) or 0.0
+            notional = entry * qty
+
             if is_live_row and verified_live_oids is not None:
                 direct_tx = str(payload.get("tx_hash") or payload.get("exit_tx_hash") or "").strip()
-                oid_s = str(row["outcome_id"] or "") if "outcome_id" in row.keys() else ""
-                tid_s = str(row["trade_id"] or "") if "trade_id" in row.keys() else ""
                 if not (
                     (len(direct_tx) == 66 and direct_tx.startswith("0x"))
                     or oid_s in verified_live_oids
@@ -173,9 +235,8 @@ def closed_round_trips(since_sec: float = 86400 * 14,
                 ):
                     continue
 
-            ts = _safe_float(row["ts"]) or 0.0
-            entry_ts = _safe_float(payload.get("entry_ts"))
-            hold = (ts - entry_ts) if entry_ts else _safe_float(payload.get("age_sec"))
+            if hold is None and tid_s in entry_ts_by_tid:
+                hold = max(0.0, ts - entry_ts_by_tid[tid_s])
 
             # RETURN AS A FRACTION, not as dollars. A dollar figure measures
             # position size as much as it measures edge, and the ghost book's
@@ -184,10 +245,11 @@ def closed_round_trips(since_sec: float = 86400 * 14,
             if ret is None:
                 continue
 
+            chain_str = str(row["chain"] or "")
             record: Dict[str, Any] = {
                 "symbol": symbol,
                 "strategy_id": str(payload.get("strategy_id") or ""),
-                "chain": str(row["chain"] or ""),
+                "chain": chain_str,
                 "ts": ts,
 
                 # --- outcome (post-hoc) ---
@@ -214,15 +276,16 @@ def closed_round_trips(since_sec: float = 86400 * 14,
 
             # --- what the series looked like (knowable at entry) ---
             if with_chaos and symbol:
-                if symbol not in chaos_cache:
+                cache_key = f"{chain_str}:{symbol}"
+                if cache_key not in chaos_cache:
                     try:
                         from .chaos import chaos_profile
 
-                        series = _price_series(conn, symbol)
-                        chaos_cache[symbol] = chaos_profile(symbol, series, 300.0)
+                        series = _price_series(conn, symbol, chain=chain_str.lower())
+                        chaos_cache[cache_key] = chaos_profile(symbol, series, 300.0)
                     except Exception:  # noqa: BLE001
-                        chaos_cache[symbol] = {}
-                profile = chaos_cache.get(symbol) or {}
+                        chaos_cache[cache_key] = {}
+                profile = chaos_cache.get(cache_key) or {}
                 record["hurst"] = profile.get("hurst")
                 record["return_autocorrelation"] = profile.get("return_autocorrelation")
                 record["usable_horizon_sec"] = profile.get("usable_horizon_sec")
