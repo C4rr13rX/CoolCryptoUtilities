@@ -235,7 +235,9 @@ def _tradeable_median_from_store():
         return None
     db = os.getenv("TRADING_DB_PATH") or str(ROOT / "storage" / "trading_cache.db")
     try:
-        con = _sqlite3.connect("file:%s?mode=ro" % Path(db).as_posix(), uri=True)
+        con = _sqlite3.connect(str(Path(db)), timeout=3.0)
+        con.execute("PRAGMA busy_timeout = 3000")
+        con.execute("PRAGMA query_only = ON")
     except Exception:  # noqa: BLE001
         return None
     nets = []
@@ -637,8 +639,20 @@ def _code_staleness() -> str:
     import datetime as _dt
     import subprocess
 
+    _GIT_ENV_STRIP = {
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+    }
+
     def _sh(args, timeout=6.0, retries=0):
         last_rc = 0
+        run_env = None
+        if args and args[0] == "git":
+            run_env = {k: v for k, v in os.environ.items() if k not in _GIT_ENV_STRIP}
         for attempt in range(retries + 1):
             proc = subprocess.run(
                 args,
@@ -646,12 +660,13 @@ def _code_staleness() -> str:
                 text=True,
                 timeout=timeout,
                 cwd=str(ROOT),
+                **({"env": run_env} if run_env is not None else {}),
             )
             if proc.returncode == 0:
                 return proc.stdout
             last_rc = proc.returncode
             if attempt < retries:
-                time.sleep(0.15)
+                time.sleep(0.2)
         raise RuntimeError(f"rc={last_rc}")
 
     try:
@@ -684,10 +699,10 @@ def _code_staleness() -> str:
         # that is red when it should be green trains every reader to ignore it,
         # which makes the next genuine 21-hour staleness shout into a room that
         # has learned not to listen -- strictly worse than no banner at all.
-        log = _sh(["git", "--no-optional-locks", "log", "--since", since, "--format=%h %s",
+        log = _sh(["git", "-C", str(ROOT), "--no-optional-locks", "-c", "safe.directory=*", "log", "--since", since, "--format=%h %s",
                    "--", "trading/", "services/", "main.py", "bot.py",
-                   "router_wallet.py"], retries=1).strip()
-        head = _sh(["git", "--no-optional-locks", "rev-parse", "--short", "HEAD"], retries=1).strip()
+                   "router_wallet.py"], retries=2).strip()
+        head = _sh(["git", "-C", str(ROOT), "--no-optional-locks", "-c", "safe.directory=*", "rev-parse", "--short", "HEAD"], retries=2).strip()
         if not head:
             return "  CODE: UNKNOWN -- could not read git HEAD"
     except Exception as exc:  # noqa: BLE001

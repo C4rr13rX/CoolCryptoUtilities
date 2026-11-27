@@ -149,7 +149,25 @@ class DashboardContextMixin:
         timeline_frames = []
         raw_frames = timeline.get("snapshots") if isinstance(timeline, dict) else []
         if isinstance(raw_frames, list):
-            timeline_frames = raw_frames[-8:]
+            sliced_frames = [f for f in raw_frames[-8:] if isinstance(f, dict)]
+            try:
+                from services.wallet_reconciliation import reconciled_wallet_snapshot
+                from telemetry.views import reconcile_organism_snapshot, strategy_readiness
+
+                w_snap_ssr = reconciled_wallet_snapshot("guardian")
+                live_ids_ssr = list((strategy_readiness().get("live_ready_ids")) or [])
+                timeline_frames = [
+                    reconcile_organism_snapshot(
+                        frame,
+                        accounting=accounting,
+                        wallet_snapshot=w_snap_ssr,
+                        live_ready_ids=live_ids_ssr,
+                        is_latest=(idx == len(sliced_frames) - 1),
+                    )
+                    for idx, frame in enumerate(sliced_frames)
+                ]
+            except Exception:
+                timeline_frames = sliced_frames
         snapshot = {
             "latest_metrics": db.fetch_metrics(limit=6),
             "latest_feedback": db.fetch_feedback_events(limit=8),
@@ -690,6 +708,107 @@ class LiveGateMapView(LoginRequiredMixin, View):
                  "error": f"{type(exc).__name__}: {exc}",
                  "stages": [], "live": None},
                 status=200)
+
+
+class HybridStorageSettingsView(LoginRequiredMixin, View):
+    """Persistent, fail-safe controls for the local-to-GCS hybrid pipeline."""
+
+    login_url = "core:index"
+    flag_names = {
+        "cloud_sync_enabled": "hybrid_cloud_sync_enabled",
+        "cloud_snapshot_reads_enabled": "hybrid_cloud_snapshot_reads_enabled",
+        "delete_local_after_verify": "hybrid_delete_local_after_verify",
+    }
+
+    @staticmethod
+    def _enabled(db, key: str) -> bool:
+        return (db.get_control_flag(key) or "0").strip().lower() in {
+            "1", "true", "yes", "on",
+        }
+
+    def get(self, request: HttpRequest, *args, **kwargs) -> JsonResponse:
+        db = get_db()
+        provider = os.getenv("HYBRID_STORAGE_PROVIDER", "").strip().lower()
+        bucket = os.getenv("HYBRID_BUCKET", "").strip()
+        try:
+            trigger_count = int(db._conn.execute(
+                "SELECT COUNT(*) AS n FROM sqlite_master "
+                "WHERE type='trigger' AND name LIKE '_cloud_capture_%'"
+            ).fetchone()["n"])
+        except Exception:
+            trigger_count = 0
+        restore_verified = self._enabled(db, "hybrid_restore_drill_verified")
+        sync_enabled = self._enabled(db, self.flag_names["cloud_sync_enabled"])
+        delete_verified = self._enabled(db, self.flag_names["delete_local_after_verify"])
+        current_mode = (db.get_control_flag("hybrid_storage_mode") or "local").strip().lower()
+        if current_mode not in {"local", "cloud", "hybrid"}:
+            current_mode = "local"
+        return JsonResponse({
+            "settings": {
+                "cloud_sync_enabled": sync_enabled,
+                "cloud_snapshot_reads_enabled": self._enabled(
+                    db, self.flag_names["cloud_snapshot_reads_enabled"]
+                ),
+                "delete_local_after_verify": delete_verified,
+                "storage_mode": current_mode,
+            },
+            "status": {
+                "gcs_configured": provider == "gcs" and bool(bucket),
+                "capture_trigger_count": trigger_count,
+                "capture_tables": trigger_count // 3,
+                "scheduler_installed": False,
+                "restore_drill_verified": restore_verified,
+                "delete_after_verify_available": restore_verified and sync_enabled,
+                "can_switch_to_cloud": restore_verified and sync_enabled,
+                "can_switch_to_local": True,
+            },
+            "can_manage": bool(request.user.is_staff or request.user.is_superuser),
+        })
+
+    def post(self, request: HttpRequest, *args, **kwargs) -> JsonResponse:
+        if not (request.user.is_staff or request.user.is_superuser):
+            return JsonResponse({"detail": "Administrator access is required."}, status=403)
+        try:
+            payload = json.loads(request.body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return JsonResponse({"detail": "Invalid JSON body."}, status=400)
+        updates = payload.get("settings") if isinstance(payload, dict) else None
+        if not isinstance(updates, dict):
+            return JsonResponse({"detail": "settings object is required."}, status=400)
+        db = get_db()
+        restore_verified = self._enabled(db, "hybrid_restore_drill_verified")
+        sync_enabled = self._enabled(db, self.flag_names["cloud_sync_enabled"])
+
+        # Check delete_local_after_verify precondition
+        if updates.get("delete_local_after_verify"):
+            if not (restore_verified and sync_enabled):
+                return JsonResponse({
+                    "detail": "Local deletion is locked until cloud sync is active and a restore drill has been verified."
+                }, status=409)
+
+        # Check storage_mode update
+        if "storage_mode" in updates:
+            target_mode = str(updates["storage_mode"]).strip().lower()
+            if target_mode not in {"local", "cloud", "hybrid"}:
+                return JsonResponse({
+                    "detail": f"Invalid storage_mode: '{target_mode}'. Must be 'local', 'cloud', or 'hybrid'."
+                }, status=400)
+            if target_mode == "cloud" and not (restore_verified and sync_enabled):
+                return JsonResponse({
+                    "detail": "Cannot switch storage_mode to 'cloud': cloud sync and restore drill must both be verified first."
+                }, status=409)
+            if target_mode == "local":
+                db.set_control_flag(self.flag_names["delete_local_after_verify"], "0")
+            db.set_control_flag("hybrid_storage_mode", target_mode)
+
+        for public_name, flag_name in self.flag_names.items():
+            if public_name not in updates:
+                continue
+            value = updates[public_name]
+            if not isinstance(value, bool):
+                return JsonResponse({"detail": f"{public_name} must be boolean."}, status=400)
+            db.set_control_flag(flag_name, "1" if value else "0")
+        return self.get(request)
 
 
 class CodeGraphRepositoryView(LoginRequiredMixin, View):

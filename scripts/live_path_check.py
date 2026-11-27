@@ -71,7 +71,11 @@ class Link:
 
 
 def _db():
-    return sqlite3.connect(DB_PATH, uri=True)
+    db_file = Path(os.getenv("TRADING_DB_PATH") or (ROOT / "storage" / "trading_cache.db"))
+    con = sqlite3.connect(str(db_file), timeout=3.0)
+    con.execute("PRAGMA busy_timeout = 3000")
+    con.execute("PRAGMA query_only = ON")
+    return con
 
 
 SYSTEM_LOG = ROOT / "logs" / "system.log"

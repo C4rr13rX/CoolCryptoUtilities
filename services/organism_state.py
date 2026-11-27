@@ -5,6 +5,33 @@ import time
 from statistics import mean
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from services.wallet_reconciliation import effective_token_usd
+
+
+def _effective_snapshot_mode(bot: Any, brain_payload: Dict[str, Any]) -> str:
+    if not bool(getattr(bot, "live_trading_enabled", False)):
+        return "ghost"
+    for plan_cand in (
+        getattr(bot, "_transition_plan", None),
+        brain_payload.get("transition_plan") if isinstance(brain_payload, dict) else None,
+        ((brain_payload.get("live_transition") or {}).get("plan"))
+        if isinstance(brain_payload, dict) and isinstance(brain_payload.get("live_transition"), dict)
+        else None,
+    ):
+        if isinstance(plan_cand, dict):
+            rf = plan_cand.get("risk_flags")
+            if isinstance(rf, dict) and bool(rf.get("halt_live")):
+                return "ghost"
+    ledger = getattr(bot, "strategy_ledger", None)
+    approved_fn = getattr(ledger, "approved_ids", None) if ledger is not None else None
+    if callable(approved_fn):
+        try:
+            if not list(approved_fn() or []):
+                return "ghost"
+        except Exception:
+            pass
+    return "live"
+
 
 def build_snapshot(
     *,
@@ -41,15 +68,23 @@ def build_snapshot(
     discovery_payload = discovery_snapshot or {}
 
     graph_metadata, graph_edges = _prepare_graph(bot)
+    mode = _effective_snapshot_mode(bot, brain_payload)
+    if mode == "ghost" and bool(getattr(bot, "live_trading_enabled", False)):
+        sim_pool = _safe_float(getattr(bot, "_sim_initial_pool", 25.0)) or 25.0
+        equity_val = max(
+            0.0,
+            sim_pool + float(getattr(bot, "stable_bank", 0.0)) + float(getattr(bot, "total_profit", 0.0)),
+        )
+    else:
+        equity_val = _safe_float(_call_optional(bot, "current_equity"))
     totals_payload = {
         "stable_bank": float(getattr(bot, "stable_bank", 0.0)),
         "total_profit": float(getattr(bot, "total_profit", 0.0)),
         "realized_profit": float(getattr(bot, "realized_profit", 0.0)),
-        "equity": _safe_float(_call_optional(bot, "current_equity")),
+        "equity": equity_val,
         "wins": int(getattr(bot, "wins", 0)),
         "total_trades": int(getattr(bot, "total_trades", 0)),
     }
-    mode = "live" if getattr(bot, "live_trading_enabled", False) else "ghost"
     ghost_session = int(getattr(bot, "ghost_session_id", 0) or 0)
     activity_payload = _prepare_activity(bot)
     gas_strategy = _sanitize(getattr(bot, "_last_gas_strategy", None) or {})
@@ -198,16 +233,24 @@ def _prepare_portfolio(bot: Any) -> Dict[str, Any]:
     except Exception:
         summary = {}
     holdings: Dict[str, Dict[str, Any]] = {}
+    total_holdings_usd = 0.0
     try:
         for (chain, symbol), holding in getattr(portfolio, "holdings", {}).items():
+            qty = _safe_float(getattr(holding, "quantity", 0.0))
+            raw_usd = _safe_float(getattr(holding, "usd", 0.0))
+            fixed_usd = effective_token_usd(symbol, qty, raw_usd) if qty > 0.0 else max(0.0, raw_usd)
+            total_holdings_usd += fixed_usd
             holdings[f"{chain}:{symbol}"] = {
-                "quantity": _safe_float(getattr(holding, "quantity", 0.0)),
-                "usd": _safe_float(getattr(holding, "usd", 0.0)),
+                "quantity": qty,
+                "usd": fixed_usd,
             }
     except Exception:
         holdings = {}
+    clean_summary = _sanitize(summary) if isinstance(summary, dict) else {}
+    if isinstance(clean_summary, dict) and holdings:
+        clean_summary["total_usd"] = round(total_holdings_usd, 6)
     return {
-        "summary": _sanitize(summary),
+        "summary": clean_summary,
         "holdings": holdings,
         "native_balances": {
             chain: _safe_float(balance)
@@ -769,7 +812,11 @@ def _build_organism_graph(
     native_balances = portfolio.get("native_balances") or {}
     holdings_total_usd = sum(max(0.0, _safe_float(payload.get("usd"))) for payload in holdings_map.values())
     native_total = sum(max(0.0, _safe_float(amount)) for amount in native_balances.values())
-    portfolio_total = holdings_total_usd + native_total
+    portfolio_total = (
+        _safe_float((portfolio.get("summary") or {}).get("total_usd"))
+        if isinstance(portfolio.get("summary"), dict)
+        else 0.0
+    ) or holdings_total_usd or native_total
     add_node(
         "module:portfolio",
         label="Wallet Stack",

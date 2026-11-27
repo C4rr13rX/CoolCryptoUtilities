@@ -178,12 +178,15 @@
         <h2>{{ t('organism.financial_state') }}</h2>
         <div class="metrics-grid">
           <div class="metric">
-            <span class="label">{{ t('organism.equity') }}</span>
-            <span class="value">{{ formatCurrency(snapshot?.totals?.equity) }}</span>
+            <span class="label">Simulated Equity</span>
+            <span class="value">{{ formatCurrency(snapshot?.totals?.simulated_equity ?? snapshot?.totals?.equity) }}</span>
           </div>
           <div class="metric">
-            <span class="label">{{ t('organism.stable_bank') }}</span>
-            <span class="value">{{ formatCurrency(snapshot?.totals?.stable_bank) }}</span>
+            <span class="label">Cash / Open Exposure</span>
+            <span class="value">
+              {{ formatCurrency(snapshot?.totals?.cash_balance ?? snapshot?.totals?.equity) }}
+              <small v-if="snapshot?.totals?.exposure !== undefined"> / {{ formatCurrency(snapshot?.totals?.exposure) }}</small>
+            </span>
           </div>
           <div class="metric">
             <span class="label">{{ t('organism.realised_profit') }}</span>
@@ -191,7 +194,19 @@
           </div>
           <div class="metric">
             <span class="label">{{ t('organism.win_rate') }}</span>
-            <span class="value">{{ formatPercent(winRate) }}</span>
+            <span class="value">{{ formatPercent(winRate) }} ({{ snapshot?.totals?.wins ?? 0 }}/{{ snapshot?.totals?.total_trades ?? 0 }})</span>
+          </div>
+          <div class="metric" v-if="snapshot?.totals?.gross_profit !== undefined">
+            <span class="label">Gross / Fees</span>
+            <span class="value">{{ formatCurrency(snapshot?.totals?.gross_profit) }} / {{ formatCurrency(snapshot?.totals?.fee_cost) }}</span>
+          </div>
+          <div class="metric" v-if="snapshot?.totals?.wallet_total_usd !== undefined">
+            <span class="label">On-Chain Wallet</span>
+            <span class="value">{{ formatCurrency(snapshot?.totals?.wallet_total_usd) }}</span>
+          </div>
+          <div class="metric" v-if="snapshot?.totals?.settled_live_trades !== undefined">
+            <span class="label">Settled Live (tx-verified)</span>
+            <span class="value">{{ snapshot?.totals?.settled_live_trades }} ({{ formatCurrency(snapshot?.totals?.settled_live_net_profit) }})</span>
           </div>
         </div>
       </div>
@@ -399,7 +414,12 @@ const dominantHorizon = computed(() => (transitionPlan.value?.dominant as string
 const coverageShare = computed(() => Number(transitionPlan.value?.coverage ?? 0));
 const processClusters = computed(() => snapshot.value?.process_clusters || []);
 const liveTransition = computed(() => snapshot.value?.brain?.live_transition || {});
-const isLiveMode = computed(() => (snapshot.value?.mode || '').toLowerCase() === 'live');
+const isLiveMode = computed(() => {
+  if ((snapshot.value?.mode || '').toLowerCase() !== 'live') return false;
+  const rf = transitionPlan.value?.risk_flags || {};
+  if (rf.halt_live) return false;
+  return true;
+});
 const requiredLiveWinRate = computed(() => Number(liveTransition.value?.required_win_rate ?? 0.9));
 const requiredLiveTrades = computed(() => Number(liveTransition.value?.required_trades ?? 120));
 const exposure = computed(() => snapshot.value?.exposure || {});

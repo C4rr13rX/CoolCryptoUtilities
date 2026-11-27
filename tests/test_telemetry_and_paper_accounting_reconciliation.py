@@ -1943,6 +1943,395 @@ def test_accounting_skips_live_exit_scan_when_empty_excludes_json_annulled_and_g
     assert all("--no-optional-locks" in call for call in git_calls), f"git calls missing --no-optional-locks: {git_calls}"
 
 
+def test_portfolio_state_reconciles_stable_marks_and_does_not_double_count_native_eth(monkeypatch) -> None:
+    """PortfolioState.refresh() must reconcile frozen/zero USD stablecoin marks ($18.1865 USDC / $0 USDT) and total_value_usd() must not double-count native ETH."""
+    from trading import portfolio as pf_mod
+
+    fake_rows = [
+        {"chain": "base", "token": "0x0000000000000000000000000000000000000000", "symbol": "ETH", "quantity": "0.00321468", "usd": "5.5613"},
+        {"chain": "base", "token": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "symbol": "USDC", "quantity": "4.033782", "usd": "18.18649773"},
+        {"chain": "base", "token": "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2", "symbol": "USDT", "quantity": "5.009428", "usd": "0.0"},
+    ]
+
+    class _FakeCache:
+        def __init__(self, db=None) -> None:
+            pass
+
+        def load(self, *, wallet=None, chains=None, include_zero=False):
+            return list(fake_rows)
+
+    monkeypatch.setattr(pf_mod, "get_db", lambda: SimpleNamespace())
+    monkeypatch.setattr(pf_mod, "CacheBalances", _FakeCache)
+    monkeypatch.setattr(pf_mod, "get_fund_tracker", lambda: SimpleNamespace(
+        reconcile_with_cache=lambda *a, **kw: None,
+        get_locked_amount=lambda *a, **kw: 0.0,
+    ))
+
+    pf = pf_mod.PortfolioState(wallet="0x291c854811e92906a658Fb94Aa511bF919f968ad", chains=("base",))
+    pf.refresh(force=True)
+
+    assert pf.holdings[("base", "USDC")].usd == pytest.approx(4.033782, abs=1e-5), (
+        f"Frozen $18.1865 USDC mark leaked into PortfolioState.holdings: {pf.holdings[('base', 'USDC')]}"
+    )
+    assert pf.holdings[("base", "USDT")].usd == pytest.approx(5.009428, abs=1e-5), (
+        f"Zero USDT mark leaked into PortfolioState.holdings: {pf.holdings[('base', 'USDT')]}"
+    )
+    expected_total = 5.5613 + 4.033782 + 5.009428
+    assert pf.total_value_usd() == pytest.approx(expected_total, abs=1e-4), (
+        f"PortfolioState.total_value_usd() double-counted native ETH or mispriced stables: got {pf.total_value_usd()} vs {expected_total}"
+    )
+
+
+@pytest.mark.django_db
+def test_organism_latest_history_and_dashboard_reconcile_halted_mode_equity_portfolio_and_nested_plans(
+    tmp_path, monkeypatch
+) -> None:
+    """OrganismLatestView, OrganismHistoryView, build_dashboard_summary, and build_snapshot must reconcile mode='ghost' when halted/unapproved, simulated equity, portfolio holdings USD, nested transition plans, zombie positions, and orphan exit directives."""
+    import os
+    import django
+
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "coolcrypto_dashboard.settings")
+    django.setup()
+    _ensure_django_tables()
+
+    from rest_framework.test import APIRequestFactory
+    from services.organism_state import build_snapshot
+    from telemetry import views as tv
+
+    # 1. Direct build_snapshot check when bot.live_trading_enabled=True (from ENABLE_LIVE_TRADING=1)
+    #    while strategy_ledger has 0 approved strategies and transition_plan has halt_live=True
+    fake_bot = SimpleNamespace(
+        live_trading_enabled=True,
+        ghost_session_id=2,
+        positions={},
+        active_exposure={},
+        queue=[],
+        _pending_queue=[],
+        _sim_initial_pool=25.0,
+        stable_bank=0.040938,
+        total_profit=-7.432132,
+        realized_profit=-7.391194,
+        total_trades=739,
+        wins=123,
+        strategy_ledger=SimpleNamespace(approved_ids=lambda: []),
+        _transition_plan={"risk_flags": {"halt_live": True, "halt_reason": "ghost_validation_block"}},
+        portfolio=SimpleNamespace(
+            holdings={
+                ("base", "ETH"): SimpleNamespace(quantity=0.00321468, usd=5.5613),
+                ("base", "USDC"): SimpleNamespace(quantity=4.033782, usd=18.18649773),
+                ("base", "USDT"): SimpleNamespace(quantity=5.009428, usd=0.0),
+            },
+            native_balances={"base": 0.00321468},
+            summary=lambda: {"wallet": "0x291c", "chain": "base", "stable_usd": 9.04321, "native_eth": 0.00321468, "holdings": 3},
+        ),
+        scheduler=SimpleNamespace(snapshot=lambda: []),
+        graph=None,
+        db=None,
+        current_equity=lambda: 22.16253137,  # Mixed live+ghost bug from bot._current_equity
+    )
+    direct_snap = build_snapshot(
+        bot=fake_bot,
+        sample={"symbol": "WETH-USDT", "chain": "base", "price": 1730.0, "volume": 0.0, "ts": 1_800_000_000.0},
+        pred_summary={},
+        brain_summary={"transition_plan": {"risk_flags": {"halt_live": True}}},
+        directive=None,
+        decision={},
+        latency_s=0.01,
+        latency_window=[0.01],
+        pending_depth=0,
+        discovery_snapshot={},
+        last_windows={},
+    )
+    assert direct_snap["mode"] == "ghost", f"build_snapshot reported mode='live' with 0 approved strategies & halt_live=True: {direct_snap['mode']}"
+    assert direct_snap["portfolio"]["holdings"]["base:USDC"]["usd"] == pytest.approx(4.033782, abs=1e-5)
+    assert direct_snap["portfolio"]["holdings"]["base:USDT"]["usd"] == pytest.approx(5.009428, abs=1e-5)
+    assert direct_snap["totals"]["equity"] == pytest.approx(25.0 + 0.040938 - 7.432132, abs=1e-4), (
+        f"build_snapshot leaked $22.16 mixed live+ghost equity into ghost mode totals: {direct_snap['totals']}"
+    )
+
+    # 2. OrganismLatestView, OrganismHistoryView, and build_dashboard_summary against isolated SQLite
+    db_file = tmp_path / "org_reconcile.db"
+    con = sqlite3.connect(str(db_file))
+    con.execute("CREATE TABLE organism_snapshots (ts REAL PRIMARY KEY, payload TEXT)")
+    con.execute("CREATE TABLE kv_store (key TEXT PRIMARY KEY, value TEXT)")
+    con.execute("CREATE TABLE market_stream (ts REAL, symbol TEXT, chain TEXT, price REAL)")
+    con.execute("CREATE TABLE trading_ops (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, wallet TEXT, chain TEXT, symbol TEXT, action TEXT, status TEXT, details TEXT)")
+    con.execute(
+        "CREATE TABLE trade_outcomes ("
+        "outcome_id TEXT PRIMARY KEY, trade_id TEXT, ts REAL, wallet TEXT, chain TEXT, symbol TEXT, "
+        "session_id INTEGER, base_token TEXT, quote_token TEXT, pnl_currency TEXT, "
+        "entry_price REAL, exit_price REAL, quantity REAL, gross_profit REAL, fee_cost REAL, "
+        "checkpoint REAL, net_profit REAL, status TEXT, details TEXT)"
+    )
+    con.execute(
+        "INSERT INTO kv_store VALUES ('state', ?)",
+        (
+            json.dumps(
+                {
+                    "ghost_trading": {
+                        "positions": {
+                            "BANK-USDC": {
+                                "symbol": "BANK-USDC",
+                                "mode": "ghost",
+                                "strategy_id": "atf_static",
+                                "entry_price": 0.000004,
+                                "size": 60000.0,
+                                "entry_ts": 1_799_999_900.0,
+                                "trade_id": "2:BANK-USDC:open_1",
+                            }
+                        }
+                    }
+                }
+            ),
+        ),
+    )
+    con.execute("INSERT INTO market_stream VALUES (?, 'BANK-USDC', 'base', 0.0000042)", (1_799_999_990.0,))
+    con.execute(
+        "INSERT INTO trade_outcomes VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            "2:WETH-USDT:closed_z:exit:1", "2:WETH-USDT:closed_z", 1_799_999_800.0, "ghost", "base", "WETH-USDT",
+            2, "WETH", "USDT", "USD", 1700.0, 1690.0, 0.00014, -0.0014, 0.0070, 0.040938, -0.0084, "closed",
+            json.dumps({"mode": "ghost", "strategy_id": "atf_static"}),
+        ),
+    )
+    stale_ws = {
+        "wallet": "guardian",
+        "focus_chain": "base",
+        "dust_threshold_usd": 0.05,
+        "stable_usd": 18.18649773,
+        "stable_usd_total": 18.18649773,
+        "capital_total_usd": 23.74779773,
+        "cached_capital_total_usd": 24.10409773,
+        "dust_tokens": ["USDT"],
+    }
+    stale_plan = {
+        "wallet_state": dict(stale_ws),
+        "risk_flags": {"halt_live": True, "halt_reason": "ghost_validation_block", "deployable_stable_usd": 18.18649773, "recommended_live_usd": 0.0},
+        "capital_plan": {"wallet_stable_usd": 18.18649773, "deployable_stable_usd": 18.18649773, "safe_live_bankroll_usd": 18.18649773, "live_ramp_schedule": {"deployable_stable_usd": 18.18649773}},
+    }
+    stored_snap = {
+        "timestamp": 1_800_000_000.0,
+        "mode": "live",
+        "directive": {"action": "exit", "symbol": "WETH-USDT", "strategy_id": "tf_forecast"},
+        "positions": {
+            "WETH-USDT": {"symbol": "WETH-USDT", "mode": "ghost", "size": 0.00014, "entry_price": 1700.0, "trade_id": "2:WETH-USDT:closed_z"}
+        },
+        "exposure": {"WETH-USDT": 0.238},
+        "portfolio": {
+            "summary": {"wallet": "0x291c", "chain": "base", "stable_usd": 9.04321, "native_eth": 0.00321468, "holdings": 3},
+            "holdings": {
+                "base:ETH": {"quantity": 0.00321468, "usd": 5.5613},
+                "base:USDC": {"quantity": 4.033782, "usd": 18.18649773},
+                "base:USDT": {"quantity": 5.009428, "usd": 0.0},
+            },
+            "native_balances": {"base": 0.00321468},
+        },
+        "totals": {
+            "stable_bank": 0.040938,
+            "total_profit": -7.179802,
+            "realized_profit": -7.179802,
+            "equity": 22.16253137,
+            "wins": 123,
+            "total_trades": 710,
+        },
+        "brain": {
+            "transition_plan": dict(stale_plan),
+            "live_transition": {"wallet_state": dict(stale_ws), "plan": dict(stale_plan)},
+        },
+        "pipeline": {"transition_plan": dict(stale_plan)},
+        "transition_plan": dict(stale_plan),
+        "scheduler": [],
+    }
+    con.execute("INSERT INTO organism_snapshots(ts, payload) VALUES (?, ?)", (1_800_000_000.0, json.dumps(stored_snap)))
+    con.commit()
+    con.close()
+
+    wallet_rec_stub = {
+        "fresh": True,
+        "total_usd": 14.60451,
+        "cached_total_usd": 14.60451,
+        "balances": [
+            {"chain": "base", "symbol": "USDC", "quantity": "4.033782", "usd_amount": 4.033782},
+            {"chain": "base", "symbol": "USDT", "quantity": "5.009428", "usd_amount": 5.009428},
+            {"chain": "base", "symbol": "ETH", "quantity": "0.00321468", "usd_amount": 5.5613},
+        ],
+    }
+    monkeypatch.setenv("TRADING_DB_PATH", str(db_file))
+    monkeypatch.setattr(tv, "_SNAPSHOT_CACHE_TIME", 0.0)
+    monkeypatch.setattr(tv, "_ACCOUNTING_CACHE_TIME", 0.0)
+    monkeypatch.setattr(tv, "_STATE_POSITIONS_CACHE_TIME", 0.0)
+    monkeypatch.setattr(tv, "reconciled_wallet_snapshot", lambda alias="guardian": dict(wallet_rec_stub))
+    monkeypatch.setattr(
+        tv,
+        "strategy_readiness",
+        lambda include_lifetime=False: {
+            "strategies": [],
+            "ghost_ready_ids": ["atf_static"],
+            "live_ready_ids": [],
+            "ghost_ready": True,
+            "live_ready": False,
+            "is_live_trading": False,
+            "counts": {"total": 1, "ghost_ready": 1, "live_ready": 0},
+        },
+    )
+
+    class _StubDb:
+        path = str(db_file)
+
+        def fetch_latest_organism_snapshot(self):
+            return json.loads(json.dumps(stored_snap))
+
+        def fetch_organism_history(self, **kw):
+            return [json.loads(json.dumps(stored_snap))]
+
+        def load_state(self):
+            return {"ghost_trading": {"positions": {"BANK-USDC": {"symbol": "BANK-USDC", "mode": "ghost", "entry_price": 0.000004, "size": 60000.0, "trade_id": "2:BANK-USDC:open_1"}}}}
+
+    monkeypatch.setattr(tv, "get_db", lambda: _StubDb())
+
+    resp_latest = tv.OrganismLatestView.as_view()(APIRequestFactory().get("/api/telemetry/organism/latest/"))
+    assert resp_latest.status_code == 200
+    s_lat = resp_latest.data["snapshot"]
+    assert s_lat["mode"] == "ghost", f"OrganismLatestView kept mode='live' while halted: {s_lat['mode']}"
+    assert s_lat["portfolio"]["holdings"]["base:USDC"]["usd"] == pytest.approx(4.033782, abs=1e-5)
+    assert s_lat["portfolio"]["holdings"]["base:USDT"]["usd"] == pytest.approx(5.009428, abs=1e-5)
+    assert s_lat["totals"]["total_trades"] == 1
+    assert s_lat["totals"]["realized_profit"] == pytest.approx(-0.0084)
+    # Bankroll 25.0 - 0.0084 realized - 0.24 cost + 0.252 mark = 25.0036 simulated_equity
+    assert s_lat["totals"]["equity"] == pytest.approx(25.0 - 0.0084 - 0.24 + 0.252, abs=1e-4)
+    assert "WETH-USDT" not in s_lat["positions"], f"Closed zombie WETH-USDT kept in OrganismLatestView positions: {s_lat['positions']}"
+    assert "BANK-USDC" in s_lat["positions"], f"Open kv_store BANK-USDC missing from OrganismLatestView positions: {s_lat['positions']}"
+    assert s_lat["directive"] is None, f"Orphan WETH-USDT exit directive kept in OrganismLatestView: {s_lat['directive']}"
+    assert s_lat["brain"]["transition_plan"]["risk_flags"]["deployable_stable_usd"] == pytest.approx(9.04321, abs=1e-5)
+    assert s_lat["brain"]["live_transition"]["wallet_state"]["stable_usd"] == pytest.approx(9.04321, abs=1e-5)
+    assert s_lat["pipeline"]["transition_plan"]["risk_flags"]["deployable_stable_usd"] == pytest.approx(9.04321, abs=1e-5)
+
+    resp_hist = tv.OrganismHistoryView.as_view()(APIRequestFactory().get("/api/telemetry/organism/history/?limit=5"))
+    assert resp_hist.status_code == 200
+    assert resp_hist.data["count"] == 1
+    s_hist = resp_hist.data["snapshots"][0]
+    assert s_hist["mode"] == "ghost"
+    assert s_hist["portfolio"]["holdings"]["base:USDC"]["usd"] == pytest.approx(4.033782, abs=1e-5)
+    assert s_hist["brain"]["transition_plan"]["risk_flags"]["deployable_stable_usd"] == pytest.approx(9.04321, abs=1e-5)
+
+    dash = tv.build_dashboard_summary(request_refresh=False)
+    assert dash["operational_state"]["mode"] == "ghost", (
+        f"build_dashboard_summary reported operational_state.mode='live' while halted: {dash['operational_state']['mode']}"
+    )
+
+
+def test_dashboard_summary_avoids_full_table_metrics_and_feedback_scans_on_large_db(tmp_path, monkeypatch) -> None:
+    """_fast_dashboard_counts must bound >50k-row metrics/feedback_events tables via indexed skip-scan / 24h ts window instead of full-table GROUP BY scans."""
+    import os
+    import django
+
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "coolcrypto_dashboard.settings")
+    django.setup()
+
+    from telemetry import views as tv
+
+    now = 1_800_000_000.0
+    db_file = tmp_path / "large_dash_counts.db"
+    con = sqlite3.connect(str(db_file))
+    con.execute("CREATE TABLE metrics (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, stage TEXT, category TEXT, name TEXT, value REAL, meta TEXT)")
+    con.execute("CREATE INDEX idx_metrics_ts ON metrics(ts)")
+    con.execute("CREATE INDEX idx_metrics_stage_ts ON metrics(stage, ts)")
+    con.execute("CREATE TABLE feedback_events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, source TEXT, severity TEXT, label TEXT, details TEXT)")
+    con.execute("CREATE INDEX idx_feedback_ts ON feedback_events(ts)")
+
+    # Seed >50,000 max rowid via explicit id=60000 ancient rows (30 days old), plus recent 24h rows
+    con.execute("INSERT INTO metrics(id, ts, stage, category, name, value) VALUES (60000, ?, 'ancient_stage', 'c', 'n', 1.0)", (now - 30 * 86400,))
+    con.execute("INSERT INTO metrics(ts, stage, category, name, value) VALUES (?, 'ghost_trading', 'c', 'n', 1.0)", (now - 600,))
+    con.execute("INSERT INTO metrics(ts, stage, category, name, value) VALUES (?, 'ghost_trading', 'c', 'n', 2.0)", (now - 300,))
+    con.execute("INSERT INTO metrics(ts, stage, category, name, value) VALUES (?, 'data_stream', 'c', 'n', 1.0)", (now - 120,))
+
+    con.execute("INSERT INTO feedback_events(id, ts, source, severity, label) VALUES (60000, ?, 'old', 'critical', 'old_err')", (now - 30 * 86400,))
+    con.execute("INSERT INTO feedback_events(ts, source, severity, label) VALUES (?, 'bot', 'warning', 'w1')", (now - 500,))
+    con.execute("INSERT INTO feedback_events(ts, source, severity, label) VALUES (?, 'bot', 'info', 'i1')", (now - 200,))
+    con.commit()
+    con.close()
+
+    executed_sql: list[str] = []
+    real_connect = sqlite3.connect
+
+    def _traced_connect(*args, **kwargs):
+        c = real_connect(*args, **kwargs)
+        c.set_trace_callback(executed_sql.append)
+        return c
+
+    monkeypatch.setattr("sqlite3.connect", _traced_connect)
+    monkeypatch.setattr(tv, "_DASHBOARD_COUNTS_CACHE_TIME", 0.0, raising=False)
+    m_counts, f_counts = tv._fast_dashboard_counts(db_file, now=now, force_refresh=True)
+
+    m_map = {r["stage"]: r["total"] for r in m_counts}
+    f_map = {r["severity"]: r["total"] for r in f_counts}
+    assert m_map == {"data_stream": 1, "ghost_trading": 2}, f"Unexpected 24h metrics stage counts: {m_counts}"
+    assert f_map == {"info": 1, "warning": 1}, f"Ancient 30d feedback row leaked via full-table scan: {f_counts}"
+    assert not any("FROM feedback_events GROUP BY" in q for q in executed_sql), (
+        f"Unbounded full-table GROUP BY executed on feedback_events: {executed_sql}"
+    )
+
+
+def test_live_path_check_uses_wal_safe_query_only_db_and_code_staleness_ignores_inherited_git_env(
+    tmp_path, monkeypatch
+) -> None:
+    """live_path_check._db() must honor TRADING_DB_PATH with WAL-safe PRAGMA query_only=ON (not ?mode=ro), and graduation_status._code_staleness() must strip inherited GIT_* env vars."""
+    import subprocess
+    from scripts import graduation_status as gs
+    from scripts import live_path_check as lpc
+
+    db_file = tmp_path / "wal_ro_guard.db"
+    con = sqlite3.connect(str(db_file))
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("CREATE TABLE balances (wallet TEXT, chain TEXT, symbol TEXT, quantity REAL)")
+    con.execute("INSERT INTO balances VALUES ('guardian', 'base', 'USDC', 4.033782)")
+    con.execute("INSERT INTO balances VALUES ('guardian', 'base', 'USDT', 5.009428)")
+    con.commit()
+    con.close()
+
+    connect_Targets: list[str] = []
+    real_connect = sqlite3.connect
+
+    def _spy_connect(target, *args, **kwargs):
+        connect_Targets.append(str(target))
+        return real_connect(target, *args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", _spy_connect)
+    monkeypatch.setenv("TRADING_DB_PATH", str(db_file))
+
+    ro_con = lpc._db()
+    try:
+        assert not any("mode=ro" in t for t in connect_Targets), f"live_path_check._db() still used WAL-blocking ?mode=ro URI: {connect_Targets}"
+        with pytest.raises(sqlite3.OperationalError):
+            ro_con.execute("INSERT INTO balances VALUES ('guardian', 'base', 'DAI', 1.0)")
+    finally:
+        ro_con.close()
+
+    w_link = lpc.check_wallet()
+    assert w_link.ok is True
+    assert "$9.04 deployable stable" in w_link.detail
+
+    # Poison GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE to simulate ContinuousRefinement parent git context
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "nonexistent_foreign.git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(tmp_path))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "nonexistent_index"))
+
+    real_run = subprocess.run
+
+    def _mock_ps_only(args, **kwargs):
+        if args and args[0] == "powershell":
+            return subprocess.CompletedProcess(args, 0, stdout="2026-11-25 23:09:12\n", stderr="")
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", _mock_ps_only)
+    banner = gs._code_staleness()
+    assert "CODE: UNKNOWN" not in banner, (
+        f"Inherited GIT_* env vars broke graduation_status._code_staleness(): {banner}"
+    )
+    assert ("CODE: **STALE**" in banner) or ("CODE: FRESH" in banner)
+
+
+
 
 
 

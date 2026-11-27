@@ -8,6 +8,7 @@ from typing import Dict, Iterable, Optional, Tuple
 
 from cache import CacheBalances
 from services.fund_tracker import get_fund_tracker, FundTracker
+from services.wallet_reconciliation import effective_token_usd
 from db import get_db, TradingDatabase
 from trading.constants import PRIMARY_CHAIN
 
@@ -143,8 +144,9 @@ class PortfolioState:
             native_usd_total = 0.0
             for row in rows:
                 quantity = self._parse_quantity(row.get("quantity"))
-                usd = self._parse_usd(row.get("usd"))
+                raw_usd = self._parse_usd(row.get("usd"))
                 symbol = str(row.get("symbol") or "").upper()
+                usd = effective_token_usd(symbol, quantity, raw_usd) if quantity > 0.0 else max(0.0, raw_usd)
                 token_addr = str(row.get("token") or "").lower()
                 if not symbol:
                     symbol = token_addr[:6] + "…" + token_addr[-4:]
@@ -273,12 +275,17 @@ class PortfolioState:
         return total
 
     def total_value_usd(self) -> float:
-        """Total portfolio value in USD across all chains (holdings + native)."""
+        """Total portfolio value in USD across all chains without double-counting native tokens in holdings."""
         total = 0.0
-        for holding in self.holdings.values():
+        chains_with_native_holding: set[str] = set()
+        for (chain, sym), holding in self.holdings.items():
             total += holding.usd
+            native_sym = NATIVE_SYMBOL.get(str(chain).lower(), str(chain).upper())
+            if str(sym).upper() in (native_sym, "ETH", "MATIC"):
+                chains_with_native_holding.add(str(chain).lower())
         for chain, bal_usd in self.native_usd.items():
-            total += bal_usd
+            if str(chain).lower() not in chains_with_native_holding:
+                total += bal_usd
         return total
 
     def summary(self) -> Dict[str, float]:
