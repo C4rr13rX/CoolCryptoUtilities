@@ -38,8 +38,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 #: Retries for the two operations Windows fails while another handle is open.
-LOAD_ATTEMPTS = 4
-SAVE_ATTEMPTS = 6
+LOAD_ATTEMPTS = 8
+SAVE_ATTEMPTS = 12
 
 
 def _env_float(name: str, default: float) -> float:
@@ -53,9 +53,11 @@ def _env_float(name: str, default: float) -> float:
 def file_lock(path: Path, *, timeout: Optional[float] = None, stale_after: Optional[float] = None):
     """Hold an exclusive cross-process lock for ``path`` while the body runs."""
     lock_path = path.with_name(path.name + ".lock")
-    timeout = _env_float("JSON_STORE_LOCK_TIMEOUT_SEC", 10.0) if timeout is None else timeout
+    timeout = _env_float("JSON_STORE_LOCK_TIMEOUT_SEC", 30.0) if timeout is None else timeout
     stale_after = (
-        _env_float("JSON_STORE_LOCK_STALE_SEC", 30.0) if stale_after is None else stale_after
+        _env_float("JSON_STORE_LOCK_STALE_SEC", max(60.0, timeout * 2.0))
+        if stale_after is None
+        else stale_after
     )
     deadline = time.time() + timeout
     acquired = False
@@ -109,7 +111,20 @@ def read_json(path: Path, default: Any = None) -> tuple[Any, bool]:
         try:
             if not path.exists():
                 return (default, True)
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            with path.open("rb") as fh:
+                prefix = fh.read(4096)
+                if not prefix or b"\x00" in prefix:
+                    # RFC 8259 forbids raw 0x00 bytes anywhere in UTF-8 JSON.
+                    # Short-circuiting on a 4 KB prefix avoids reading hundreds of
+                    # megabytes into RAM when an unclean shutdown leaves NUL-filled
+                    # clusters on disk (observed 2026-11-20: 359.7 MB of 0x00),
+                    # while reading the remainder from the SAME handle closes it
+                    # before json.loads() so Windows os.replace() is not blocked.
+                    return (default, False)
+                rest = fh.read()
+            payload = (prefix + rest) if rest else prefix
+            enc = "utf-8-sig" if payload.startswith(b"\xef\xbb\xbf") else "utf-8"
+            raw = json.loads(payload.decode(enc))
             return (raw, True)
         except OSError:
             # Windows refuses the read while another writer is mid-replace.
@@ -119,8 +134,14 @@ def read_json(path: Path, default: Any = None) -> tuple[Any, bool]:
     return (default, False)
 
 
-def write_json(path: Path, data: Any) -> bool:
-    """Atomically replace ``path``. Returns False if the write did not land."""
+def write_json(path: Path, data: Any, *, fsync: bool = False) -> bool:
+    """Atomically replace ``path``. Returns False if the write did not land.
+
+    Pass ``fsync=True`` (or set ``ATOMIC_JSON_FSYNC=1``) for repair/checkpoint
+    writes that must flush NTFS data clusters before ``replace`` without adding
+    ~250ms ``FlushFileBuffers`` latency to high-frequency concurrent ``record``
+    bursts inside ``file_lock``'s 10s window.
+    """
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
     except OSError:
@@ -128,8 +149,15 @@ def write_json(path: Path, data: Any) -> bool:
     # A temp name unique to this writer. A shared one meant two concurrent
     # saves wrote over each other's half-written file before renaming it.
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    want_fsync = fsync or os.getenv("ATOMIC_JSON_FSYNC", "").strip() in {"1", "true", "yes"}
     try:
         tmp.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
+        if want_fsync:
+            fd = os.open(str(tmp), os.O_RDWR)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
     except (OSError, TypeError, ValueError):
         try:
             tmp.unlink()

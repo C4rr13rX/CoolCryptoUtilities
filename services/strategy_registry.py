@@ -40,6 +40,9 @@ _ROOT = Path(__file__).resolve().parents[1]
 _DEFAULT_REGISTRY_PATH = _ROOT / "data" / "strategy_registry.json"
 REGISTRY_PATH = Path(os.getenv("STRATEGY_REGISTRY_PATH", str(_DEFAULT_REGISTRY_PATH)))
 
+MAX_EXPERIMENTS_PER_STRATEGY = 50
+MAX_CORRECTIONS_PER_STRATEGY = 50
+
 _lock = threading.RLock()
 
 
@@ -101,20 +104,27 @@ def score(genome: Any, objective: str = "balanced") -> float:
 # Persistence
 # --------------------------------------------------------------------------
 
-_cache_mtime: float = 0.0
+_cache_key: Optional[tuple[str, int]] = None
 _cached_data: Optional[Dict[str, Any]] = None
 
 
-def _load() -> Dict[str, Any]:
-    """Read the registry, with mtime-based in-memory caching."""
-    global _cache_mtime, _cached_data
-    try:
-        if REGISTRY_PATH.exists():
-            mtime = REGISTRY_PATH.stat().st_mtime
-            if _cached_data is not None and mtime == _cache_mtime:
-                return _cached_data
-    except OSError:
-        pass
+def _load(*, bypass_cache: bool = False) -> Dict[str, Any]:
+    """Read the registry, with (path, mtime_ns) caching for read-only callers.
+
+    Writers holding ``file_lock(REGISTRY_PATH)`` MUST pass ``bypass_cache=True``
+    so another process's write inside the same timestamp tick is never clobbered
+    by this process's cached dict, and an unreadable file always raises rather
+    than returning stale memory.
+    """
+    global _cache_key, _cached_data
+    if not bypass_cache:
+        try:
+            if REGISTRY_PATH.exists():
+                key = (str(REGISTRY_PATH), REGISTRY_PATH.stat().st_mtime_ns)
+                if _cached_data is not None and key == _cache_key:
+                    return _cached_data
+        except OSError:
+            pass
 
     raw, ok = read_json(REGISTRY_PATH, default=None)
     if not ok:
@@ -125,9 +135,9 @@ def _load() -> Dict[str, Any]:
         raise ValueError(f"{REGISTRY_PATH} is not a registry")
 
     try:
-        _cache_mtime = REGISTRY_PATH.stat().st_mtime
+        _cache_key = (str(REGISTRY_PATH), REGISTRY_PATH.stat().st_mtime_ns) if REGISTRY_PATH.exists() else None
     except OSError:
-        _cache_mtime = 0.0
+        _cache_key = None
     _cached_data = raw
     return raw
 
@@ -165,12 +175,12 @@ def _save(state: Dict[str, Any]) -> None:
     # services/atomic_json.py for the measurement.
     if not write_json(REGISTRY_PATH, state):
         raise OSError(f"could not persist {REGISTRY_PATH}")
-    global _cache_mtime, _cached_data
+    global _cache_key, _cached_data
     _cached_data = state
     try:
-        _cache_mtime = REGISTRY_PATH.stat().st_mtime
+        _cache_key = (str(REGISTRY_PATH), REGISTRY_PATH.stat().st_mtime_ns)
     except OSError:
-        _cache_mtime = 0.0
+        _cache_key = None
 
 
 # --------------------------------------------------------------------------
@@ -197,7 +207,7 @@ def register_strategy(
     different brain is a comparison rather than a silent overwrite.
     """
     with _lock, file_lock(REGISTRY_PATH):
-        state = _load()
+        state = _load(bypass_cache=True)
         strategies = state.setdefault("strategies", {})
         resolved_id = (strategy_id or "").strip()
         if not resolved_id and name:
@@ -226,10 +236,12 @@ def register_strategy(
             "metrics": metrics if metrics is not None else (prev.get("metrics") or {}),
             "commissioned": bool(commissioned),
             "created_at": prev.get("created_at") or time.time(),
-            "experiments": list(prev.get("experiments") or []),
+            "experiments": list(prev.get("experiments") or [])[-MAX_EXPERIMENTS_PER_STRATEGY:],
         }
         if prev.get("lifetime"):
             entry["lifetime"] = prev["lifetime"]
+        if prev.get("corrections"):
+            entry["corrections"] = list(prev["corrections"])[-MAX_CORRECTIONS_PER_STRATEGY:]
         strategies[resolved_id] = entry
         _save(state)
     return entry
@@ -251,7 +263,7 @@ def set_commissioned(strategy_id: str, commissioned: bool) -> Optional[Dict[str,
     """Commission or decommission. Decommissioning is always allowed;
     commissioning requires a real out-of-sample edge."""
     with _lock, file_lock(REGISTRY_PATH):
-        state = _load()
+        state = _load(bypass_cache=True)
         entry = state.get("strategies", {}).get(strategy_id)
         if not entry:
             return None
@@ -287,11 +299,12 @@ def add_experiment(
     keeps both results side by side for comparison.
     """
     with _lock, file_lock(REGISTRY_PATH):
-        state = _load()
+        state = _load(bypass_cache=True)
         entry = state.get("strategies", {}).get(strategy_id)
         if not entry:
             return None
-        entry.setdefault("experiments", []).append({
+        exps = entry.setdefault("experiments", [])
+        exps.append({
             "experiment_id": uuid.uuid4().hex[:10],
             "run_id": run_id,
             "model_id": model_id,
@@ -300,6 +313,8 @@ def add_experiment(
             "metrics": metrics,
             "ts": time.time(),
         })
+        if len(exps) > MAX_EXPERIMENTS_PER_STRATEGY:
+            entry["experiments"] = exps[-MAX_EXPERIMENTS_PER_STRATEGY:]
         state["strategies"][strategy_id] = entry
         _save(state)
     return entry
@@ -428,7 +443,7 @@ def rebuild_lifetime(
     key = "live" if str(mode).lower().startswith("live") else "ghost"
     ordered = sorted(outcomes, key=lambda o: float(o.get("ts") or 0.0))
     with _lock, file_lock(REGISTRY_PATH):
-        state = _load()
+        state = _load(bypass_cache=True)
         entry = state.get("strategies", {}).get(strategy_id)
         if not entry:
             return None
@@ -440,7 +455,8 @@ def rebuild_lifetime(
         lifetime = entry.setdefault("lifetime", {})
         was = dict(lifetime.get(key) or {})
         lifetime[key] = stats
-        entry.setdefault("corrections", []).append({
+        corrs = entry.setdefault("corrections", [])
+        corrs.append({
             "ts": time.time(),
             "mode": key,
             "reason": reason,
@@ -448,6 +464,8 @@ def rebuild_lifetime(
             "now": {k: stats.get(k) for k in ("trades", "wins", "losses", "total_profit")},
             "struck": struck or [],
         })
+        if len(corrs) > MAX_CORRECTIONS_PER_STRATEGY:
+            entry["corrections"] = corrs[-MAX_CORRECTIONS_PER_STRATEGY:]
         state["strategies"][strategy_id] = entry
         _save(state)
     return entry
@@ -476,7 +494,7 @@ def record_outcome(
     now = float(ts if ts is not None else time.time())
     key = "live" if str(mode).lower().startswith("live") else "ghost"
     with _lock, file_lock(REGISTRY_PATH):
-        state = _load()
+        state = _load(bypass_cache=True)
         entry = state.get("strategies", {}).get(strategy_id)
         if not entry:
             entry = _blank_entry(strategy_id, now)
@@ -533,7 +551,7 @@ def lifetime_metrics(strategy_id: str) -> Dict[str, Any]:
 
 def delete_strategy(strategy_id: str) -> bool:
     with _lock, file_lock(REGISTRY_PATH):
-        state = _load()
+        state = _load(bypass_cache=True)
         if strategy_id not in state.get("strategies", {}):
             return False
         del state["strategies"][strategy_id]
