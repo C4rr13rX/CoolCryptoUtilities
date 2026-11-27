@@ -394,6 +394,7 @@ class GhostResearchSimulator:
                                         "low": float(row.get("low") or 1.0),
                                         "close": float(row.get("close") or 1.0),
                                         "volume": float(row.get("volume") or 100.0),
+                                        "synthetic": False,
                                     })
                                 elif isinstance(row, (list, tuple)) and len(row) >= 5:
                                     bars.append({
@@ -403,13 +404,15 @@ class GhostResearchSimulator:
                                         "low": float(row[3]),
                                         "close": float(row[4]),
                                         "volume": float(row[5]) if len(row) > 5 else 100.0,
+                                        "synthetic": False,
                                     })
                             if bars:
                                 return bars
                     except Exception:
                         pass
 
-        # Fallback: synthesize realistic volatile market bars using Ornstein-Uhlenbeck (O-U) mean reversion
+        # Fallback: synthesize volatile market bars using Ornstein-Uhlenbeck (O-U) mean reversion.
+        # Explicitly marked synthetic=True so random walks can never self-graduate to live trading.
         base_price = 2850.0 if "ETH" in sym_u else (0.85 if "AERO" in sym_u else (1.10 if "ARB" in sym_u else 1.0))
         bars = []
         now = time.time()
@@ -424,7 +427,7 @@ class GhostResearchSimulator:
             h = max(o, c) * (1.0 + abs(random.gauss(0, 0.002)))
             l = min(o, c) * (1.0 - abs(random.gauss(0, 0.002)))
             v = random.uniform(5000.0, 50000.0)
-            bars.append({"time": t, "open": o, "high": h, "low": l, "close": c, "volume": v})
+            bars.append({"time": t, "open": o, "high": h, "low": l, "close": c, "volume": v, "synthetic": True})
             cur_price = c
 
         return bars
@@ -583,6 +586,11 @@ class GhostResearchSimulator:
 
 class GraduationCoordinator:
     """Evaluates agent ghost trading results and immediately graduates winners to live trading."""
+
+    @staticmethod
+    def bars_are_corroborated(bars: List[Dict[str, Any]]) -> bool:
+        """True only when bars come from real historical OHLCV data, never synthetic O-U fallback."""
+        return bool(bars) and not any(bool(b.get("synthetic")) for b in bars if isinstance(b, dict))
 
     @staticmethod
     def calculate_self_score(stats: Dict[str, Any]) -> Tuple[float, str]:
@@ -929,12 +937,12 @@ class AlphaWalletResearcher:
             "avg_holding_time_sec": 1200.0,
             "preferred_tokens": ["WETH", "BRETT", "AERO", "DEGEN"],
             "preferred_dexes": ["aerodrome", "uniswap_v3"],
-            "verification_status": "live_confirming",
-            "live_confirm_trades_count": 5,
-            "live_confirm_wins": 4,
-            "live_confirm_win_rate": 0.80,
-            "live_confirm_net_pnl_usd": 18.45,
-            "is_mirror_active": True,
+            "verification_status": "discovered",
+            "live_confirm_trades_count": 0,
+            "live_confirm_wins": 0,
+            "live_confirm_win_rate": 0.0,
+            "live_confirm_net_pnl_usd": 0.0,
+            "is_mirror_active": False,
             "mirror_clip_usd": 0.25,
             "notes": "Consistent multi-month dip accumulator on Aerodrome with rapid 20-minute take profits.",
         },
@@ -950,12 +958,12 @@ class AlphaWalletResearcher:
             "avg_holding_time_sec": 2400.0,
             "preferred_tokens": ["WETH", "ARB", "GMX", "PENDLE"],
             "preferred_dexes": ["camelot", "uniswap_v3"],
-            "verification_status": "live_confirming",
-            "live_confirm_trades_count": 4,
-            "live_confirm_wins": 3,
-            "live_confirm_win_rate": 0.75,
-            "live_confirm_net_pnl_usd": 12.30,
-            "is_mirror_active": True,
+            "verification_status": "discovered",
+            "live_confirm_trades_count": 0,
+            "live_confirm_wins": 0,
+            "live_confirm_win_rate": 0.0,
+            "live_confirm_net_pnl_usd": 0.0,
+            "is_mirror_active": False,
             "mirror_clip_usd": 0.25,
             "notes": "Exploits high-momentum volume surges with tight stop-losses and 3x fee targets.",
         },
@@ -992,12 +1000,12 @@ class AlphaWalletResearcher:
             "avg_holding_time_sec": 900.0,
             "preferred_tokens": ["SOL", "JUP", "PYTH", "RAY"],
             "preferred_dexes": ["raydium", "orca"],
-            "verification_status": "live_confirming",
-            "live_confirm_trades_count": 3,
-            "live_confirm_wins": 3,
-            "live_confirm_win_rate": 1.0,
-            "live_confirm_net_pnl_usd": 9.80,
-            "is_mirror_active": True,
+            "verification_status": "discovered",
+            "live_confirm_trades_count": 0,
+            "live_confirm_wins": 0,
+            "live_confirm_win_rate": 0.0,
+            "live_confirm_net_pnl_usd": 0.0,
+            "is_mirror_active": False,
             "mirror_clip_usd": 0.25,
             "notes": "Rapid execution on Solana liquidity injections, buys dips and exits within 15 minutes.",
         },
@@ -1458,16 +1466,25 @@ class ProfitAccrualCoordinator:
 
     @classmethod
     def get_running_totals(cls) -> Dict[str, Any]:
-        """Provides full breakdown of running totals, staying put vs dispatched."""
+        """Provides full breakdown of running totals, staying put vs dispatched, without DB writes."""
         from .models import ProfitAccrualMarker, ProfitVaultConfig
 
-        vault_cfg = ProfitVaultConfig.load()
+        vault_cfg = ProfitVaultConfig.objects.filter(pk=1).first() or ProfitVaultConfig(pk=1)
         stays_put_qs = ProfitAccrualMarker.objects.filter(status=ProfitAccrualMarker.MarkerStatus.STAYS_PUT)
         dispatched_qs = ProfitAccrualMarker.objects.filter(status=ProfitAccrualMarker.MarkerStatus.DISPATCHED_TO_VAULT)
+        unverified_sources = {"alpha_wallet_mirror"}
+        unverified_dispatched = sum(
+            float(m.accrued_profit_usd or 0.0)
+            for m in dispatched_qs
+            if str(m.source or "").lower() in unverified_sources
+        )
+        verified_dispatched = max(0.0, float(vault_cfg.total_dispatched_profits_usd or 0.0) - unverified_dispatched)
 
         return {
             "accumulated_pending_usd": round(vault_cfg.accumulated_pending_profits_usd, 4),
             "total_dispatched_usd": round(vault_cfg.total_dispatched_profits_usd, 4),
+            "verified_onchain_dispatched_usd": round(verified_dispatched, 4),
+            "unverified_simulated_dispatched_usd": round(unverified_dispatched, 4),
             "manual_threshold_usd": vault_cfg.manual_threshold_usd,
             "stays_put_markers_count": stays_put_qs.count(),
             "dispatched_markers_count": dispatched_qs.count(),
@@ -1866,9 +1883,10 @@ class ResearchCoordinator:
             else stats.get("win_rate", 0.0)
         )
 
-        # Check graduation criteria
+        # Check graduation criteria (synthetic fallback bars are strictly ineligible for live graduation)
         meets_criteria = (
-            stats.get("total_trades", 0) >= cfg.graduation_min_trades
+            GraduationCoordinator.bars_are_corroborated(bars)
+            and stats.get("total_trades", 0) >= cfg.graduation_min_trades
             and stats.get("win_rate", 0.0) >= cfg.graduation_min_winrate
             and stats.get("profit_factor", 0.0) >= cfg.graduation_min_profit_factor
             and stats.get("net_pnl_usd", 0.0) > 0.0

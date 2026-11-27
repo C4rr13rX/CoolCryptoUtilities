@@ -2,6 +2,7 @@
 Ghost Self-Scoring & Live Graduation, plus the Multi-Agent Directory & Communication Deck.
 """
 from __future__ import annotations
+from services.trading_accounting import is_verified_tx_hash
 from services.token_limiter import TokenLimiter
 
 import csv
@@ -184,6 +185,7 @@ def _lineage_dict(n: StrategyLineageNode) -> Dict[str, Any]:
 
 
 def _trade_dict(t: AgentTradeRecord) -> Dict[str, Any]:
+    tx_str = str(t.tx_hash or "").strip()
     return {
         "id": t.pk,
         "agent_id": t.agent_id,
@@ -202,7 +204,8 @@ def _trade_dict(t: AgentTradeRecord) -> Dict[str, Any]:
         "net_pnl_usd": round(t.net_pnl_usd, 6),
         "return_pct": round(t.return_pct * 100.0, 4),
         "status": t.status,
-        "tx_hash": t.tx_hash,
+        "tx_hash": tx_str,
+        "tx_verified": is_verified_tx_hash(tx_str),
         "entry_time": t.entry_time.isoformat(),
         "exit_time": t.exit_time.isoformat() if t.exit_time else None,
         "exit_reason": t.exit_reason,
@@ -259,13 +262,11 @@ class AgentResearchStatusView(BaseAgentResearchAPIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request: Request, *args, **kwargs) -> Response:
-        RESEARCH_COORDINATOR.ensure_default_agents()
-        VaultManager.ensure_default_settlement_wallets()
-        AlphaWalletResearcher.ensure_default_alpha_wallets()
-        cfg = MarketResearchConfig.load()
-        vault_cfg = ProfitVaultConfig.load()
+        # Read-only GET: avoid get_or_create / singleton .save() writes under WAL contention
+        cfg = MarketResearchConfig.objects.filter(pk=1).first() or MarketResearchConfig(pk=1)
+        vault_cfg = ProfitVaultConfig.objects.filter(pk=1).first() or ProfitVaultConfig(pk=1)
 
-        agents = AgentProfile.objects.all().order_by("system_role_tag", "name")
+        agents = list(AgentProfile.objects.all().order_by("system_role_tag", "name"))
         all_graduated = LiveGraduatedStrategy.objects.all()
         graduated_strategies = all_graduated.exclude(
             Q(strategy_id__startswith="discovered_edgeforge_") | Q(strategy_id__contains="_sess_")
@@ -273,9 +274,18 @@ class AgentResearchStatusView(BaseAgentResearchAPIView):
         legacy_flood_excluded = max(0, all_graduated.count() - graduated_strategies.count())
         recent_sessions = GhostTradingSession.objects.all().order_by("-created_at")[:10]
         recent_arbitrage = ArbitrageOpportunity.objects.filter(is_profitable_after_fees=True).order_by("-net_edge_pct")[:8]
-        settlement_wallets = ChainSettlementWallet.objects.all().order_by("chain")
+        settlement_wallets = list(ChainSettlementWallet.objects.all().order_by("chain"))
         lineage_nodes = StrategyLineageNode.objects.all()
-        alpha_wallets = AlphaTraderWallet.objects.all()
+        alpha_wallets = list(AlphaTraderWallet.objects.all())
+        all_agent_trades = list(AgentTradeRecord.objects.only("trade_mode", "tx_hash"))
+        verified_live_trades = sum(
+            1 for tr in all_agent_trades
+            if tr.trade_mode == AgentTradeRecord.TradeMode.LIVE and is_verified_tx_hash(tr.tx_hash)
+        )
+        unverified_live_trades = sum(
+            1 for tr in all_agent_trades
+            if tr.trade_mode == AgentTradeRecord.TradeMode.LIVE and not is_verified_tx_hash(tr.tx_hash)
+        )
         running_totals = ProfitAccrualCoordinator.get_running_totals()
 
         return Response({
@@ -307,8 +317,8 @@ class AgentResearchStatusView(BaseAgentResearchAPIView):
             },
             "running_totals": running_totals,
             "counts": {
-                "total_agents": agents.count(),
-                "active_agents": agents.filter(is_active=True).count(),
+                "total_agents": len(agents),
+                "active_agents": sum(1 for a in agents if a.is_active),
                 "market_snapshots": MarketSnapshot.objects.count(),
                 "arbitrage_opportunities": ArbitrageOpportunity.objects.count(),
                 "profitable_arbitrage": ArbitrageOpportunity.objects.filter(is_profitable_after_fees=True).count(),
@@ -316,11 +326,13 @@ class AgentResearchStatusView(BaseAgentResearchAPIView):
                 "graduated_live_count": graduated_strategies.count(),
                 "live_active_count": graduated_strategies.filter(live_status=LiveGraduatedStrategy.Status.ACTIVE).count(),
                 "legacy_flood_excluded_count": legacy_flood_excluded,
-                "settlement_wallets_count": settlement_wallets.count(),
+                "settlement_wallets_count": len(settlement_wallets),
                 "lineage_nodes_count": lineage_nodes.count(),
-                "agent_trades_count": AgentTradeRecord.objects.count(),
-                "alpha_wallets_count": alpha_wallets.count(),
-                "alpha_mirroring_count": alpha_wallets.filter(is_mirror_active=True).count(),
+                "agent_trades_count": len(all_agent_trades),
+                "verified_live_trades_count": verified_live_trades,
+                "unverified_live_trades_count": unverified_live_trades,
+                "alpha_wallets_count": len(alpha_wallets),
+                "alpha_mirroring_count": sum(1 for w in alpha_wallets if w.is_mirror_active),
                 "profit_markers_count": ProfitAccrualMarker.objects.count(),
             },
             "agents": [_agent_dict(a) for a in agents],
@@ -540,10 +552,9 @@ class AgentDirectoryView(BaseAgentResearchAPIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request: Request, *args, **kwargs) -> Response:
-        RESEARCH_COORDINATOR.ensure_default_agents()
-        agents = AgentProfile.objects.all().order_by("system_role_tag", "name")
+        agents = list(AgentProfile.objects.all().order_by("system_role_tag", "name"))
         return Response({
-            "count": agents.count(),
+            "count": len(agents),
             "agents": [_agent_dict(a) for a in agents],
         }, status=status.HTTP_200_OK)
 
@@ -828,10 +839,9 @@ class SettlementWalletsView(BaseAgentResearchAPIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request: Request, *args, **kwargs) -> Response:
-        VaultManager.ensure_default_settlement_wallets()
-        wallets = ChainSettlementWallet.objects.all().order_by("chain")
+        wallets = list(ChainSettlementWallet.objects.all().order_by("chain"))
         return Response({
-            "count": wallets.count(),
+            "count": len(wallets),
             "wallets": [_wallet_dict(w) for w in wallets],
         }, status=status.HTTP_200_OK)
 
@@ -877,32 +887,9 @@ class StrategyLineageView(BaseAgentResearchAPIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request: Request, *args, **kwargs) -> Response:
-        RESEARCH_COORDINATOR.ensure_default_agents()
-        # Ensure root parent agent nodes exist
-        agents = AgentProfile.objects.all()
-        for a in agents:
-            StrategyLineageNode.objects.get_or_create(
-                strategy_id=f"agent_{a.agent_id}",
-                defaults={
-                    "agent": a,
-                    "parent_strategy_id": "",
-                    "name": f"{a.name} (Root Archetype)",
-                    "derivation_type": "parent_agent_core",
-                    "execution_mode": StrategyLineageNode.Mode.PARENT_AGENT,
-                    "generation": 0,
-                    "chain": "multi",
-                    "symbol": "ALL",
-                    "rules_summary": a.system_prompt[:300] if a.system_prompt else a.role,
-                    "is_active": a.is_active,
-                    "trades_count": a.total_ghost_trades + a.total_live_trades,
-                    "win_rate": a.live_win_rate or a.ghost_win_rate,
-                    "net_pnl_usd": a.live_net_pnl_usd,
-                },
-            )
-
-        nodes = StrategyLineageNode.objects.all().order_by("generation", "created_at")
+        nodes = list(StrategyLineageNode.objects.all().order_by("generation", "created_at"))
         return Response({
-            "count": nodes.count(),
+            "count": len(nodes),
             "lineage": [_lineage_dict(n) for n in nodes],
         }, status=status.HTTP_200_OK)
 
@@ -992,7 +979,6 @@ class AlphaWalletsView(BaseAgentResearchAPIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request: Request, *args, **kwargs) -> Response:
-        AlphaWalletResearcher.ensure_default_alpha_wallets()
         chain = request.query_params.get("chain", "").lower()
         verif_status = request.query_params.get("status", "").lower()
 

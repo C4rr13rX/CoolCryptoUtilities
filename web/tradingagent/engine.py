@@ -155,17 +155,27 @@ def wallet_snapshot() -> Dict[str, Any]:
 
 
 def performance_snapshot() -> Dict[str, Any]:
-    """What the agent's own trades have actually done."""
+    """What the agent's own trades have actually done, separating LLM proposals from closed outcomes."""
     from django.db.models import Sum
 
     runs = AgentRun.objects.filter(status=AgentRun.Status.COMPLETED)
     agg = runs.aggregate(pl=Sum("net_pl"), opened=Sum("trades_opened"),
                          closed=Sum("trades_closed"))
+    exp_agg = Experiment.objects.aggregate(
+        g_trades=Sum("ghost_trades"),
+        g_pl=Sum("ghost_net_pl"),
+        l_trades=Sum("live_trades"),
+        l_pl=Sum("live_net_pl"),
+    )
+    executed_closed = int(exp_agg.get("g_trades") or 0) + int(exp_agg.get("l_trades") or 0)
+    executed_pl = float(exp_agg.get("g_pl") or 0.0) + float(exp_agg.get("l_pl") or 0.0)
     return {
         "runs": runs.count(),
-        "net_pl": round(float(agg.get("pl") or 0.0), 6),
-        "trades_opened": int(agg.get("opened") or 0),
-        "trades_closed": int(agg.get("closed") or 0),
+        "net_pl": round(executed_pl, 6),
+        "trades_opened": executed_closed,
+        "trades_closed": executed_closed,
+        "proposed_trades_opened": int(agg.get("opened") or 0),
+        "proposed_trades_closed": int(agg.get("closed") or 0),
         "active_constraints": Constraint.objects.filter(
             status=Constraint.Status.ACTIVE).count(),
         "running_experiments": Experiment.objects.filter(
@@ -661,29 +671,46 @@ def _decide(prompt: str, agent: str, timeout: int = 900) -> Dict[str, Any]:
 
 def _record_decision(run: AgentRun, decision: Dict[str, Any],
                      config: AgentConfig) -> None:
-    """Turn the agent's reply into rows, refusing anything over its ceiling."""
+    """Turn the agent's reply into rows, refusing anything over its ceiling and deduplicating rules."""
     for spec in (decision.get("new_constraints") or [])[:10]:
-        Constraint.objects.create(
-            rule=str(spec.get("rule") or "")[:2000],
-            kind=str(spec.get("kind") or "entry"),
-            rationale=str(spec.get("rationale") or "")[:2000],
-            # Proposed, not active: a rule earns its way in by being tested,
-            # the same as an experiment.
-            status=Constraint.Status.PROPOSED,
-            source_run=run)
+        rule_text = str(spec.get("rule") or "")[:2000]
+        kind_val = str(spec.get("kind") or "entry")
+        if not rule_text.strip():
+            continue
+        existing_c = (
+            Constraint.objects.filter(kind=kind_val, rule=rule_text)
+            .exclude(status=Constraint.Status.RETIRED)
+            .first()
+        )
+        if existing_c is None:
+            Constraint.objects.create(
+                rule=rule_text,
+                kind=kind_val,
+                rationale=str(spec.get("rationale") or "")[:2000],
+                # Proposed, not active: a rule earns its way in by being tested,
+                # the same as an experiment.
+                status=Constraint.Status.PROPOSED,
+                source_run=run,
+            )
 
     for spec in (decision.get("new_experiments") or [])[:5]:
-        Experiment.objects.create(
-            hypothesis=str(spec.get("hypothesis") or "")[:2000],
-            metric=str(spec.get("metric") or "net_pl")[:64],
-            target=float(spec.get("target") or 0.0),
-            min_trades=int(spec.get("min_trades") or 20),
-            # Every experiment starts in ghost. No exceptions, no config that
-            # can skip it.
-            status=Experiment.Status.GHOST,
-            tier=RiskTier.GHOST,
-            max_loss_usd=min(float(spec.get("max_loss_usd") or 1.0),
-                             config.max_daily_loss_usd))
+        hyp_text = str(spec.get("hypothesis") or "")[:2000]
+        if not hyp_text.strip():
+            continue
+        existing_e = Experiment.objects.filter(hypothesis=hyp_text).first()
+        if existing_e is None:
+            Experiment.objects.create(
+                hypothesis=hyp_text,
+                metric=str(spec.get("metric") or "net_pl")[:64],
+                target=float(spec.get("target") or 0.0),
+                min_trades=int(spec.get("min_trades") or 20),
+                # Every experiment starts in ghost. No exceptions, no config that
+                # can skip it.
+                status=Experiment.Status.GHOST,
+                tier=RiskTier.GHOST,
+                max_loss_usd=min(float(spec.get("max_loss_usd") or 1.0),
+                                 config.max_daily_loss_usd),
+            )
 
     for spec in (decision.get("new_recoveries") or [])[:5]:
         LossRecovery.objects.create(

@@ -244,20 +244,54 @@ class MultiWalletListView(APIView):
     def get(self, request: Request, *args, **kwargs) -> Response:
         wallets = multi_wallet_manager.load_wallets(user=request.user)
         if not wallets:
-            # Fall back to single-wallet mode.
-            snapshot = load_wallet_state()
+            # Fall back to single-wallet mode using reconciled USD stablecoin marks.
+            from services.wallet_reconciliation import (
+                effective_token_usd,
+                reconciled_wallet_snapshot,
+            )
+
+            snapshot = dict(load_wallet_state() or {})
+            reconciliation = reconciled_wallet_snapshot("guardian")
+            reconciled_usd = (
+                reconciliation.get("total_usd")
+                if reconciliation.get("total_usd") is not None
+                else reconciliation.get("cached_total_usd")
+            )
+            raw_balances = snapshot.get("balances") if isinstance(snapshot.get("balances"), list) else []
+            reconciled_balances = []
+            for row in raw_balances:
+                if not isinstance(row, dict):
+                    continue
+                item = dict(row)
+                try:
+                    qty = float(item.get("quantity") or 0.0)
+                except (TypeError, ValueError):
+                    qty = 0.0
+                try:
+                    raw_usd = float(item.get("usd", item.get("usd_amount", 0.0)) or 0.0)
+                except (TypeError, ValueError):
+                    raw_usd = 0.0
+                fixed_usd = effective_token_usd(item.get("symbol"), qty, raw_usd)
+                item["usd"] = fixed_usd
+                item["usd_amount"] = fixed_usd
+                reconciled_balances.append(item)
+            totals = dict(snapshot.get("totals") or {})
+            if reconciled_usd is not None:
+                totals["cached_usd"] = reconciliation.get("cached_total_usd")
+                totals["usd"] = round(float(reconciled_usd), 6)
             return Response({
                 "wallet_count": 1 if snapshot.get("wallet") else 0,
                 "wallets": [{
                     "index": 0,
                     "wallet": snapshot.get("wallet"),
-                    "usd": (snapshot.get("totals") or {}).get("usd", 0),
+                    "usd": totals.get("usd", 0),
                     "updated_at": snapshot.get("updated_at"),
                 }] if snapshot.get("wallet") else [],
-                "totals": snapshot.get("totals", {"usd": 0}),
-                "balances": snapshot.get("balances", []),
+                "totals": totals or {"usd": 0},
+                "balances": reconciled_balances,
                 "transfers": snapshot.get("transfers", {}),
                 "nfts": snapshot.get("nfts", []),
+                "reconciliation": reconciliation,
                 "config": _multi_wallet_config(),
             }, status=status.HTTP_200_OK)
 

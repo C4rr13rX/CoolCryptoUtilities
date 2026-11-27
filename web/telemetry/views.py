@@ -29,13 +29,64 @@ if str(ROOT) not in sys.path:
 
 from db import get_db  # noqa: E402
 from services.wallet_reconciliation import (  # noqa: E402
+    effective_token_usd,
     reconciled_wallet_snapshot,
     request_wallet_refresh,
 )
 from services.trading_accounting import (  # noqa: E402
     QueryOnlyAccountingDb,
+    USD_STABLE_QUOTES,
     trading_accounting_snapshot,
 )
+
+
+def reconcile_readiness_wallet_state(
+    wallet_state: Dict[str, Any] | None,
+    wallet_snapshot: Dict[str, Any] | None,
+) -> Dict[str, Any]:
+    """Reconcile stale stablecoin USD marks and bogus dust classifications in readiness wallet_state."""
+    ws = dict(wallet_state or {})
+    snap = wallet_snapshot if isinstance(wallet_snapshot, dict) else {}
+    rows = snap.get("balances") if isinstance(snap.get("balances"), list) else []
+    if not rows:
+        return ws
+
+    focus_chain = str(ws.get("focus_chain") or "base").strip().lower() or "base"
+    dust_floor = _safe_float(ws.get("dust_threshold_usd"), 0.05) or 0.05
+    focus_stable = 0.0
+    total_stable = 0.0
+    total_usd = 0.0
+    non_dust_focus_symbols: set[str] = set()
+    for raw in rows:
+        if not isinstance(raw, dict):
+            continue
+        sym = str(raw.get("symbol") or "").strip().upper()
+        ch = str(raw.get("chain") or "").strip().lower()
+        qty = _safe_float(raw.get("quantity"))
+        if qty <= 0.0 or not sym:
+            continue
+        usd = effective_token_usd(sym, qty, _safe_float(raw.get("usd_amount", raw.get("usd"))))
+        total_usd += usd
+        if sym in USD_STABLE_QUOTES:
+            total_stable += qty
+            if ch == focus_chain:
+                focus_stable += qty
+        if ch == focus_chain and usd > dust_floor:
+            non_dust_focus_symbols.add(sym)
+
+    ws["stable_usd"] = round(focus_stable, 6)
+    ws["stable_usd_total"] = round(total_stable, 6)
+    ws["cached_capital_total_usd"] = round(total_usd, 6)
+    if snap.get("fresh") and snap.get("total_usd") is not None:
+        ws["capital_total_usd"] = round(_safe_float(snap.get("total_usd")), 6)
+    else:
+        ws["capital_total_usd"] = round(total_usd, 6)
+    if isinstance(ws.get("dust_tokens"), list):
+        ws["dust_tokens"] = [
+            tok for tok in ws["dust_tokens"]
+            if str(tok or "").strip().upper() not in non_dust_focus_symbols
+        ]
+    return ws
 
 
 #: A report older than this is not a reading, it is a memory. The dashboard
@@ -612,6 +663,11 @@ def build_dashboard_summary(*, request_refresh: bool = True) -> Dict[str, Any]:
     wallet_snapshot = reconciled_wallet_snapshot(wallet_name)
     if request_refresh and not wallet_snapshot.get("fresh"):
         request_wallet_refresh()
+    if isinstance(live_readiness.get("wallet_state"), dict):
+        live_readiness["wallet_state"] = reconcile_readiness_wallet_state(
+            live_readiness.get("wallet_state"),
+            wallet_snapshot,
+        )
     snapshot_ts = _safe_float(snapshot.get("timestamp")) if isinstance(snapshot, dict) else 0.0
     readiness_ts = _safe_float(live_readiness.get("updated_at")) if live_readiness else 0.0
     operational_state = {
@@ -694,6 +750,11 @@ class PipelineReadinessView(APIView):
         if strategies["ghost_ready"] or strategies["live_ready"]:
             merged["_stale"] = False
             merged["_missing"] = False
+        if isinstance(merged.get("wallet_state"), dict):
+            merged["wallet_state"] = reconcile_readiness_wallet_state(
+                merged.get("wallet_state"),
+                reconciled_wallet_snapshot("guardian"),
+            )
         payload = {
             "live_readiness": merged,
             "strategy_readiness": strategies,
@@ -784,8 +845,12 @@ class BusScheduleView(APIView):
                 if str(item.get("symbol") or item.get("pair") or item.get("token") or "").strip()
             }
 
+        live_is_halted = (
+            bool(risk_flags.get("halt_live")) and not bus_strategies["live_ready"]
+        ) if isinstance(risk_flags, dict) else False
         live_approved_sids = set(bus_strategies.get("live_ready_ids") or [])
-        live_approved_sids.update(["money_button", "money_button_dip"])
+        if not live_is_halted:
+            live_approved_sids.update(["money_button", "money_button_dip"])
 
         live_schedule = []
 
@@ -1017,29 +1082,42 @@ class BusScheduleView(APIView):
         # Ensure active licensed strategies are scheduled and visible in the Live Lane
         live_symbols_present = {str(item.get("symbol") or "").upper() for item in live_schedule if item.get("symbol")}
 
-        # 1. Money Button & Money Button Dip licensed Base routes (gate-clean pairs)
-        if "money_button_dip" in live_approved_sids or "money_button" in live_approved_sids:
-            rec_clip = min(2.0, max(0.50, _safe_float(risk_flags.get("recommended_live_usd"), 1.10) or 1.10))
-            for mb_sym, mb_sid, mb_hz in [
-                ("WETH-USDC", "money_button", "10m"),
-                ("WETH-USDT", "money_button_dip", "30m"),
-                ("MORPHO-USDC", "money_button_dip", "30m"),
-            ]:
-                if mb_sym not in live_symbols_present:
-                    live_symbols_present.add(mb_sym)
-                    live_schedule.append({
-                        "symbol": mb_sym,
-                        "action": "licensed_live_route",
-                        "size": 0.0,
-                        "price": price_by_symbol.get(mb_sym, 0.0),
-                        "usd_value": round(rec_clip, 4),
-                        "horizon": mb_hz,
-                        "confidence": 0.85,
-                        "reason": f"{mb_sid} licensed live route [BASE:{mb_sym}]",
-                        "priority": 1,
-                        "window_sec": 600 if mb_hz == "10m" else 1800,
-                        "strategy_id": mb_sid,
-                    })
+        # 1. Money Button & Money Button Dip licensed Base routes (gate-clean pairs, only when live is unhalted)
+        if not live_is_halted and ("money_button_dip" in live_approved_sids or "money_button" in live_approved_sids):
+            raw_rec = risk_flags.get("recommended_live_usd") if isinstance(risk_flags, dict) else None
+            rec_val = _safe_float(raw_rec, 1.10) if raw_rec is not None else 1.10
+            if rec_val > 0.0:
+                rec_clip = min(2.0, max(0.50, rec_val))
+                try:
+                    from services import symbol_edge_gate as _seg
+                except Exception:
+                    _seg = None
+                for mb_sym, mb_sid, mb_hz in [
+                    ("WETH-USDC", "money_button", "10m"),
+                    ("WETH-USDT", "money_button_dip", "30m"),
+                    ("MORPHO-USDC", "money_button_dip", "30m"),
+                ]:
+                    if _seg is not None:
+                        try:
+                            if _seg.refusal_reason(mb_sym, strategy_id=mb_sid):
+                                continue
+                        except Exception:
+                            pass
+                    if mb_sym not in live_symbols_present:
+                        live_symbols_present.add(mb_sym)
+                        live_schedule.append({
+                            "symbol": mb_sym,
+                            "action": "licensed_live_route",
+                            "size": 0.0,
+                            "price": price_by_symbol.get(mb_sym, 0.0),
+                            "usd_value": round(rec_clip, 4),
+                            "horizon": mb_hz,
+                            "confidence": 0.85,
+                            "reason": f"{mb_sid} licensed live route [BASE:{mb_sym}]",
+                            "priority": 1,
+                            "window_sec": 600 if mb_hz == "10m" else 1800,
+                            "strategy_id": mb_sid,
+                        })
 
         # 2. Recent settled live swaps on Base (indexed equality seeks <2ms, cached 10s)
         recent_live_swaps = _recent_live_swaps_fast(db)
