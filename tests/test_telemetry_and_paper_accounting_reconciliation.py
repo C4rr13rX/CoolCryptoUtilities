@@ -739,3 +739,425 @@ def test_live_path_check_ranks_active_non_flood_ledger_and_falls_back_on_unreada
     assert "-0.1782" in profit_link.detail
     assert "2 settled trades" in profit_link.detail
 
+
+def test_check_ghost_excludes_horizon_deferral_and_bot_logs_ghost_micro_profit_refusal(
+    tmp_path, monkeypatch
+) -> None:
+    """Step 3 GHOST must exclude entry-deferred-label-horizon tiebreak traces, and TradingBot must log ghost micro-profit and implausible-basis refusals to trading_ops."""
+    import asyncio
+    from unittest import mock
+    from scripts import live_path_check as lpc
+    from trading.bot import TradingBot
+    from trading.scheduler import TradeDirective
+
+    # Part A: check_ghost excludes entry-deferred-label-horizon alongside entry-arbitration
+    db_file = tmp_path / "ops_p7.db"
+    con = sqlite3.connect(str(db_file))
+    now = 1_800_000_000.0
+    con.execute("CREATE TABLE trading_ops (ts REAL, action TEXT, status TEXT)")
+    rows = (
+        [(now - 60, "enter", "ghost_candidate_quote_ok")] * 25
+        + [(now - 55, "hold", "entry-arbitration")] * 31
+        + [(now - 50, "hold", "entry-deferred-label-horizon")] * 21
+        + [(now - 45, "hold", "entry-refused-strategy-edge")] * 6
+    )
+    con.executemany("INSERT INTO trading_ops(ts, action, status) VALUES (?, ?, ?)", rows)
+    con.commit()
+    con.close()
+
+    monkeypatch.setattr(lpc, "_db", lambda: sqlite3.connect(f"file:{db_file.as_posix()}?mode=ro", uri=True))
+    link = lpc.check_ghost(now)
+    assert link.ok is False
+    assert "entry-deferred-label-horizon" not in link.detail
+    assert "top refusal entry-refused-strategy-edge x6" in link.detail
+
+    # Part B: TradingBot logs entry-refused-micro-profit on simulated entry without emitting live rows
+    class _LogDb:
+        def __init__(self) -> None:
+            self.logged: list[dict] = []
+
+        def log_trade(self, **kwargs) -> bool:
+            self.logged.append(kwargs)
+            return True
+
+        def get_pair_adjustment(self, _symbol: str) -> dict:
+            return {"size_multiplier": 1.0}
+
+        def fetch_market_samples_for(self, *a, **kw) -> list:
+            return []
+
+        def fetch_trade_fills(self, *a, **kw) -> list:
+            return []
+
+    class _Noop:
+        def __getattr__(self, _name: str):
+            return lambda *a, **kw: None
+
+    def _make_bot() -> TradingBot:
+        bot = TradingBot.__new__(TradingBot)
+        TradingBot._ensure_runtime_state(bot)
+        bot.db = _LogDb()
+        bot.strategy_ledger = SimpleNamespace(
+            is_live_approved=lambda _sid: False,
+            may_place_live_order=lambda _sid: False,
+        )
+        bot.portfolio = SimpleNamespace(
+            holdings={},
+            get_quantity=lambda *a, **kw: 9.0,
+            get_native_balance=lambda *a, **kw: 0.01,
+        )
+        bot.swap_validator = SimpleNamespace(validate=lambda **kw: (True, {}, []))
+        bot.pipeline = SimpleNamespace(decision_threshold=0.58)
+        bot.metrics = _Noop()
+        bot.scheduler = _Noop()
+        bot.memory = _Noop()
+        bot.graph = _Noop()
+        bot.rotator = _Noop()
+        bot.equilibrium = SimpleNamespace(observe=lambda **kw: None, is_equilibrium=lambda: False, score=lambda: 0.0)
+        bot._buffer = _Noop()
+        bot.positions = {}
+        bot.active_exposure = {}
+        bot.bus_routes = {}
+        bot.sim_native_balances = {}
+        bot.sim_quote_balances = {("base", "USDC"): 17.71}
+        bot.stable_tokens = {"USDC", "USDT"}
+        bot.primary_chain = "base"
+        bot.live_trading_enabled = True
+        bot.ghost_session_id = 2
+        bot._ghost_trade_counter = 0
+        bot.max_trade_share = 0.5
+        bot.gas_buffer_multiplier = 1.5
+        bot.total_trades = 0
+        bot.wins = 0
+        bot.total_profit = 0.0
+        bot.realized_profit = 0.0
+        bot.stable_bank = 0.0
+        bot._bridge = None
+        bot._reflex_block_reason = None
+        bot._reflex_blocked_until = 0.0
+        bot._live_total_pnl = 0.0
+        bot._live_peak_pnl = 0.0
+        bot._live_consecutive_losses = 0
+        bot._circuit_breaker_max_losses = 99
+        bot._circuit_breaker_max_drawdown = 1e9
+        bot._auto_execute_approved = False
+        bot._nash_equilibrium_reached = False
+        bot._insufficient_quote_last_ts = {}
+        bot._transition_plan = {"capital_plan": {"recommended_live_usd": 0.0, "min_clip_usd": 0.25}}
+        return bot
+
+    monkeypatch.setattr("trading.bot.symbol_edge_refusal", lambda _s, _sid=None: None)
+    monkeypatch.setattr("trading.bot.strategy_edge_refusal", lambda _sid: None)
+    monkeypatch.setattr("trading.bot.symbol_motion_refusal", lambda _s: None)
+    monkeypatch.setattr("trading.bot.stop_survivability_refusal", lambda _s: None)
+
+    bot = _make_bot()
+    low_edge_dir = TradeDirective(
+        action="enter",
+        symbol="VIRTUAL-USDC",
+        base_token="VIRTUAL",
+        quote_token="USDC",
+        size=0.0085,
+        target_price=28.50 * 1.001,  # 10bp, below variable cost
+        horizon="atf",
+        confidence=0.8,
+        expected_return=0.001,
+        reason="ATF candidate",
+        strategy_id="atf_static",
+    )
+
+    async def _no_sync(self, *a, **kw):
+        return None
+
+    with mock.patch.object(TradingBot, "_run_wallet_sync", _no_sync):
+        dec = asyncio.run(
+            bot._interpret_predictions(
+                None,
+                {"symbol": "VIRTUAL-USDC", "price": 28.50, "ts": now, "chain": "base", "volume": 100.0},
+                low_edge_dir,
+                pred_summary={"exit_conf": 0.8, "direction_prob": 0.8, "delta": 0.001, "net_margin": 0.001, "net_pnl": 0.0},
+                brain_summary={},
+            )
+        )
+
+    assert dec["action"] == "hold"
+    assert dec["status"] == "entry-refused-micro-profit"
+    assert str(dec.get("reason") or "").startswith("micro-profit-blocked:")
+    assert not [r for r in bot.db.logged if r.get("status") == "live-entry-below-profit-floor"]
+    mp_rows = [r for r in bot.db.logged if r.get("status") == "entry-refused-micro-profit"]
+    assert len(mp_rows) == 1
+    assert mp_rows[0]["wallet"] == "ghost"
+    assert mp_rows[0]["action"] == "hold"
+    assert mp_rows[0]["details"]["strategy_id"] == "atf_static"
+
+    # Part C: Contaminated ghost basis refusal logs entry-refused-implausible-basis without releasing held slot
+    bot2 = _make_bot()
+    bot2._transition_plan = {"capital_plan": {"recommended_live_usd": 2.0, "min_clip_usd": 2.0}}
+    monkeypatch.setattr(bot2, "_lattice_refusal", lambda *a, **kw: None)
+    monkeypatch.setattr(bot2, "_expected_return_refusal", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        "services.entry_price_corroboration.book_disagreement",
+        lambda *a, **kw: {"disagrees": True, "reason": "price_above_2.5x_book_median"},
+    )
+    good_edge_dir = TradeDirective(
+        action="enter",
+        symbol="VIRTUAL-USDC",
+        base_token="VIRTUAL",
+        quote_token="USDC",
+        size=0.10,
+        target_price=28.50 * 1.04,
+        horizon="15m",
+        confidence=0.85,
+        expected_return=0.04,
+        reason="valid target",
+        strategy_id="atf_static",
+    )
+    with mock.patch.object(TradingBot, "_run_wallet_sync", _no_sync):
+        dec2 = asyncio.run(
+            bot2._interpret_predictions(
+                None,
+                {"symbol": "VIRTUAL-USDC", "price": 28.50, "ts": now, "chain": "base", "volume": 100.0},
+                good_edge_dir,
+                pred_summary={"exit_conf": 0.85, "direction_prob": 0.85, "delta": 0.04, "net_margin": 0.04, "net_pnl": 0.04},
+                brain_summary={},
+            )
+        )
+    assert dec2["action"] == "hold"
+    assert dec2["status"] == "entry-refused-implausible-basis"
+    basis_rows = [r for r in bot2.db.logged if r.get("status") == "entry-refused-implausible-basis"]
+    assert len(basis_rows) == 1
+    assert basis_rows[0]["wallet"] == "ghost"
+
+
+def test_trading_accounting_and_loop_status_exclude_already_closed_zombie_ghost_positions(
+    tmp_path, monkeypatch
+) -> None:
+    """Closed ghost trade_ids lingering in state['ghost_trading']['positions'] must not double-deduct cash_balance or inflate open_positions."""
+    from db import TradingDatabase
+    from scripts import loop_status
+    from services.trading_accounting import QueryOnlyAccountingDb, trading_accounting_snapshot
+
+    db_file = tmp_path / "zombie_equity.db"
+    tdb = TradingDatabase(str(db_file))
+    tdb.save_state(
+        {
+            "ghost_trading": {
+                "accounting_version": 2,
+                "initial_bankroll": 25.0,
+                "total_profit": -0.50,
+                "stable_bank": 0.0,
+                "positions": {
+                    "WETH-USDT": {
+                        "symbol": "WETH-USDT",
+                        "mode": "ghost",
+                        "size": 0.001,
+                        "entry_price": 2000.0,  # $2.00 notional already closed!
+                        "mark_price": 2100.0,   # +$0.10 fake unrealized if not filtered!
+                        "trade_id": "2:WETH-USDT:closed_zombie",
+                        "strategy_id": "atf_static",
+                    }
+                },
+            }
+        }
+    )
+    with tdb._conn:
+        tdb._conn.execute(
+            "INSERT INTO trade_outcomes ("
+            "outcome_id, trade_id, ts, wallet, chain, symbol, session_id, "
+            "base_token, quote_token, pnl_currency, entry_price, exit_price, quantity, "
+            "gross_profit, fee_cost, checkpoint, net_profit, status, details"
+            ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "2:WETH-USDT:closed_zombie:exit:1",
+                "2:WETH-USDT:closed_zombie",
+                1_800_000_000.0,
+                "ghost",
+                "base",
+                "WETH-USDT",
+                2,
+                "WETH",
+                "USDT",
+                "USD",
+                2000.0,
+                1955.0,
+                0.01,
+                -0.45,
+                0.05,
+                0.0,
+                -0.50,
+                "closed",
+                json.dumps({"mode": "ghost", "strategy_id": "atf_static"}),
+            ),
+        )
+
+    for adapter in (QueryOnlyAccountingDb(db_file), tdb):
+        snap = trading_accounting_snapshot(adapter)
+        ghost = snap["ghost"]
+        assert ghost["closed"] == 1
+        assert ghost["open"] == 0, f"Closed zombie ghost position counted open in {type(adapter).__name__}: {ghost}"
+        assert ghost["exposure"] == pytest.approx(0.0)
+        assert ghost["unrealized_pnl"] == pytest.approx(0.0)
+        assert ghost["cash_balance"] == pytest.approx(24.50)
+        assert ghost["simulated_equity"] == pytest.approx(24.50)
+
+    monkeypatch.setattr(loop_status, "DB", db_file)
+    monkeypatch.setattr(loop_status, "_processes", lambda: {"production": True, "web": True})
+    ls = loop_status.collect()
+    assert ls["open_positions"] == 0
+    assert ls["open_symbols"] == []
+    tdb._conn.close()
+
+
+def test_dashboard_context_scrub_json_recurses_into_dicts_and_preserves_bools_and_ints() -> None:
+    """DashboardContextMixin._scrub_json must recurse into nested dicts/lists to scrub NaN/Inf/Decimal while keeping bool and int types intact."""
+    import os
+    from decimal import Decimal
+    import django
+
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "coolcrypto_dashboard.settings")
+    django.setup()
+
+    from core.views import DashboardContextMixin
+
+    mixin = DashboardContextMixin()
+    payload = {
+        "accounting": {
+            "ghost": {"closed": 727, "net_profit": Decimal("-7.289193")},
+            "integrity": {"valid": False, "legacy_quarantined": True},
+        },
+        "latest_metrics": [
+            {"name": "sharpe", "value": float("nan"), "upper": float("inf"), "str_nan": "-Infinity"},
+        ],
+    }
+    scrubbed = mixin._scrub_json(payload)
+    encoded = json.dumps(scrubbed, allow_nan=False)
+    decoded = json.loads(encoded)
+
+    assert decoded["accounting"]["ghost"]["closed"] == 727
+    assert type(scrubbed["accounting"]["ghost"]["closed"]) is int
+    assert decoded["accounting"]["ghost"]["net_profit"] == pytest.approx(-7.289193)
+    assert scrubbed["accounting"]["integrity"]["valid"] is False
+    assert type(scrubbed["accounting"]["integrity"]["valid"]) is bool
+    assert scrubbed["accounting"]["integrity"]["legacy_quarantined"] is True
+    assert decoded["latest_metrics"][0]["value"] is None
+    assert decoded["latest_metrics"][0]["upper"] is None
+    assert decoded["latest_metrics"][0]["str_nan"] is None
+
+
+def test_code_staleness_fails_to_unknown_never_fresh_when_git_fails(monkeypatch) -> None:
+    """_code_staleness must return CODE: UNKNOWN (never CODE: FRESH with HEAD ?) when git fails, and render() must flag unreadable commissioned registry."""
+    from scripts import graduation_status as gs
+
+    def _fake_run(args, capture_output=True, text=True, timeout=6.0, **kwargs):
+        if args and args[0] == "powershell":
+            return SimpleNamespace(returncode=0, stdout="2026-11-25 23:09:12\n", stderr="")
+        return SimpleNamespace(returncode=128, stdout="", stderr="fatal: git error")
+
+    monkeypatch.setattr("subprocess.run", _fake_run)
+    banner = gs._code_staleness()
+    assert "CODE: UNKNOWN" in banner, f"Broken git lookup falsely reported FRESH: {banner}"
+    assert "CODE: FRESH" not in banner
+    assert "HEAD ?" not in banner
+
+    monkeypatch.setattr(gs, "_code_staleness", lambda: "  CODE: UNKNOWN -- test")
+    monkeypatch.setattr(gs, "_tradeable_median_from_store", lambda: None)
+    monkeypatch.setattr(gs, "_live_refusal_arithmetic", lambda: [])
+    rendered = gs.render(
+        {
+            "criteria": {"min_trades": 20, "min_winrate": 0.55, "min_profit": 0.0, "enforced": "1"},
+            "totals": {"strategies": 154, "ledger_span_days": 5.6, "ghost_trades": 219, "pooled_trades": 222},
+            "populations": {
+                "counts": {"offered": 101, "commissioned": 0, "evidenced": 154, "known": 246},
+                "ok": {"offered": True, "commissioned": False, "evidenced": True},
+            },
+            "strategies": [],
+            "live_path": [
+                {
+                    "step": 3,
+                    "name": "GHOST",
+                    "ok": False,
+                    "detail": "26 candidates in 1h, 0 converted to ghost-entry; top refusal entry-refused-strategy-edge x6",
+                }
+            ],
+            "first_failing_link": {"step": 3, "name": "GHOST"},
+        }
+    )
+    assert "commissioned 0 (registry unreadable)" in rendered
+    assert "entry-refused-strategy-edge x6" in rendered
+
+
+def test_strategy_population_and_pass_gate_reconcile_settled_live_outcomes_when_registry_unreadable(
+    tmp_path, monkeypatch
+) -> None:
+    """services.strategy_population.collect and scripts.pass_gate._profit_numbers must fall back to tx-verified trade_outcomes when strategy_registry.json is unreadable."""
+    from scripts import pass_gate
+    from services import strategy_population, strategy_registry
+
+    db_file = tmp_path / "pop_live_fallback.db"
+    con = sqlite3.connect(str(db_file))
+    con.execute("CREATE TABLE trading_ops (id INTEGER PRIMARY KEY AUTOINCREMENT, status TEXT, details TEXT)")
+    con.execute(
+        "CREATE TABLE trade_outcomes ("
+        "outcome_id TEXT PRIMARY KEY, trade_id TEXT, ts REAL, wallet TEXT, status TEXT, "
+        "entry_price REAL, exit_price REAL, quantity REAL, gross_profit REAL, fee_cost REAL, net_profit REAL, details TEXT)"
+    )
+    tx1 = "0x" + ("aa" * 32)
+    tx2 = "0x" + ("bb" * 32)
+    con.execute("INSERT INTO trading_ops(status, details) VALUES ('live-exit', ?)", (json.dumps({"outcome_id": "o1", "tx_hash": tx1}),))
+    con.execute("INSERT INTO trading_ops(status, details) VALUES ('live-exit', ?)", (json.dumps({"outcome_id": "o2", "tx_hash": tx2}),))
+    con.execute(
+        "INSERT INTO trade_outcomes VALUES ('o1','t1',1788400000.0,'live','closed',100,99,1,-0.10,0.086371,-0.186371,?)",
+        (json.dumps({"mode": "live", "strategy_id": "atf_static"}),),
+    )
+    con.execute(
+        "INSERT INTO trade_outcomes VALUES ('o2','t2',1795058969.0,'live','closed',100,100.1,1,0.02,0.011844,0.008156,?)",
+        (json.dumps({"mode": "live", "strategy_id": "discovered_edgeforge_test"}),),
+    )
+    con.execute(
+        "INSERT INTO trade_outcomes VALUES ('o3','t3',1788400100.0,'live','annulled',100,90,1,-0.13,0.0156,-0.1456,?)",
+        (json.dumps({"mode": "live", "strategy_id": "atf_static"}),),
+    )
+    con.commit()
+    con.close()
+
+    ledger_file = tmp_path / "strategy_ledger.json"
+    ledger_file.write_text(
+        json.dumps(
+            {
+                "atf_static": {
+                    "ghost": {"trades": 6, "wins": 0, "total_profit": -0.0519, "tradeable": {"trades": 5, "wins": 0, "total_profit": -0.0428}},
+                    "live": {"trades": 0, "wins": 0, "total_profit": 0.0},
+                    "live_approved": False,
+                },
+                "discovered_edgeforge_test": {
+                    "ghost": {"trades": 3, "wins": 0, "total_profit": -0.02, "tradeable": {"trades": 3, "wins": 0, "total_profit": -0.02}},
+                    "live": {"trades": 0, "wins": 0, "total_profit": 0.0},
+                    "live_approved": False,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    nul_reg = tmp_path / "strategy_registry.json"
+    nul_reg.write_bytes(b"\x00" * 8192)
+
+    monkeypatch.setenv("TRADING_DB_PATH", str(db_file))
+    monkeypatch.setattr(strategy_registry, "REGISTRY_PATH", nul_reg)
+    monkeypatch.setattr(strategy_registry, "_cache_key", None)
+    monkeypatch.setattr(strategy_registry, "_cached_data", None)
+
+    pop_payload = strategy_population.collect(now=1_800_000_000.0, ledger_path=ledger_file)
+    assert pop_payload["registry_ok"] is False
+    assert pop_payload["totals"]["live_trades"] == 2
+    assert pop_payload["totals"]["live_profit"] == pytest.approx(-0.178215, abs=1e-6)
+    by_id = {r["id"]: r for r in pop_payload["strategies"]}
+    assert by_id["atf_static"]["live"]["trades"] == 1
+    assert by_id["atf_static"]["live"]["profit"] == pytest.approx(-0.186371, abs=1e-6)
+    assert by_id["discovered_edgeforge_test"]["live"]["trades"] == 1
+    assert by_id["discovered_edgeforge_test"]["live"]["wins"] == 1
+
+    pnums = pass_gate._profit_numbers()
+    assert pnums["live_trades"] == 2
+    assert pnums["net_pl"] == pytest.approx(-0.178215, abs=1e-5)
+
+

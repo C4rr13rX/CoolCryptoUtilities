@@ -91,14 +91,22 @@ class DashboardContextMixin:
     def _scrub_json(self, value: Any) -> Any:
         """
         Replace NaN/Inf and non-serialisable values with None so json_script
-        emits valid JSON (avoids frontend parse errors).
+        emits valid JSON (avoids frontend parse errors) while preserving bool/int types.
         """
+        if value is None or isinstance(value, bool):
+            return value
+        if isinstance(value, dict):
+            return {str(k): self._scrub_json(v) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [self._scrub_json(item) for item in value]
+        if isinstance(value, int):
+            return int(value)
         if isinstance(value, str):
             lower = value.strip().lower()
             if lower in {"nan", "+nan", "-nan", "inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"}:
                 return None
             return value
-        if isinstance(value, (float, int, Decimal)):
+        if isinstance(value, (float, Decimal)):
             try:
                 num = float(value)
             except Exception:
@@ -113,12 +121,7 @@ class DashboardContextMixin:
                 return None
             return num
         except Exception:
-            return value
-        if isinstance(value, dict):
-            return {k: self._scrub_json(v) for k, v in value.items()}
-        if isinstance(value, list):
-            return [self._scrub_json(item) for item in value]
-        return value
+            return str(value)
 
     def _dashboard_snapshot(self) -> Dict[str, Any]:
         request = getattr(self, "request", None)

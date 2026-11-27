@@ -8928,6 +8928,34 @@ class TradingBot:
                         )
                     except Exception:
                         pass
+                else:
+                    if not should_exit:
+                        decision.update(
+                            {
+                                "action": "hold",
+                                "status": "entry-refused-micro-profit",
+                                "reason": reason,
+                            }
+                        )
+                    try:
+                        self.db.log_trade(
+                            wallet="ghost",
+                            chain=chain_name,
+                            symbol=symbol,
+                            action="hold",
+                            status="entry-refused-micro-profit",
+                            details={
+                                "symbol": symbol,
+                                "reason": reason,
+                                "strategy_id": str(getattr(directive, "strategy_id", "") or ""),
+                                "trade_size": float(trade_size),
+                                "price": float(price),
+                                "micro_profit": decision.get("micro_profit"),
+                                "executed": False,
+                            },
+                        )
+                    except Exception:
+                        pass
 
         if should_enter:
             # A simulation may not take the slot of a position holding real
@@ -10286,6 +10314,23 @@ class TradingBot:
                         "reason": str(_basis.get("reason") or "implausible_entry_basis"),
                     }
                 )
+                try:
+                    self.db.log_trade(
+                        wallet="ghost",
+                        chain=chain_name,
+                        symbol=symbol,
+                        action="hold",
+                        status="entry-refused-implausible-basis",
+                        details={
+                            "symbol": symbol,
+                            "reason": str(_basis.get("reason") or "implausible_entry_basis"),
+                            "price": float(price),
+                            "strategy_id": str(getattr(directive, "strategy_id", "") or "") if directive else "",
+                            "executed": False,
+                        },
+                    )
+                except Exception:
+                    pass
                 return decision
             if not self._release_position_for_entry(
                 symbol,

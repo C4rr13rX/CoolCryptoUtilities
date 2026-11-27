@@ -290,6 +290,23 @@ class QueryOnlyAccountingDb:
         finally:
             con.close()
 
+    def closed_ghost_trade_ids(self, trade_ids: Iterable[str]) -> set[str]:
+        wanted = sorted({str(t or "").strip() for t in trade_ids if str(t or "").strip()})
+        if not wanted:
+            return set()
+        con = self._connect()
+        try:
+            ph = ",".join("?" * len(wanted))
+            rows = con.execute(
+                f"SELECT trade_id FROM trade_outcomes WHERE wallet='ghost' AND status='closed' AND trade_id IN ({ph})",
+                wanted,
+            ).fetchall()
+            return {str(r[0]) for r in (rows or []) if r and r[0]}
+        except Exception:
+            return set()
+        finally:
+            con.close()
+
     def fetch_trade_outcomes(self, limit: int = 20) -> list[Dict[str, Any]]:
         con = self._connect()
         try:
@@ -318,7 +335,29 @@ def trading_accounting_snapshot(db: Any) -> Dict[str, Any]:
     state = db.load_state() or {}
     ghost_state = state.get("ghost_trading") if isinstance(state, dict) else {}
     ghost_state = ghost_state if isinstance(ghost_state, dict) else {}
-    positions = ghost_state.get("positions") if isinstance(ghost_state.get("positions"), dict) else {}
+    raw_positions = ghost_state.get("positions") if isinstance(ghost_state.get("positions"), dict) else {}
+
+    cand_ghost_tids = [
+        str(pos.get("trade_id") or "").strip()
+        for pos in raw_positions.values()
+        if isinstance(pos, dict)
+        and str(pos.get("mode") or "ghost").lower() != "live"
+        and str(pos.get("trade_id") or "").strip()
+    ]
+    closed_ghost_tids: set[str] = set()
+    if cand_ghost_tids and hasattr(db, "closed_ghost_trade_ids"):
+        try:
+            closed_ghost_tids = set(db.closed_ghost_trade_ids(cand_ghost_tids) or set())
+        except Exception:
+            closed_ghost_tids = set()
+
+    positions: Dict[str, Any] = {}
+    for raw_sym, pos in raw_positions.items():
+        if isinstance(pos, dict) and str(pos.get("mode") or "ghost").lower() != "live":
+            tid = str(pos.get("trade_id") or "").strip()
+            if tid and tid in closed_ghost_tids:
+                continue
+        positions[raw_sym] = pos
 
     ghost = dict(db.trade_outcome_summary("ghost"))
     live = dict(db.trade_outcome_summary("live"))

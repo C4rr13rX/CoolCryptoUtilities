@@ -144,7 +144,33 @@ def collect() -> Dict[str, Any]:
         row = conn.execute(
             "SELECT value FROM kv_store WHERE key='state'").fetchone()
         state = json.loads(row[0]) if row and row[0] else {}
-        positions = (state.get("ghost_trading") or {}).get("positions") or {}
+        raw_positions = (state.get("ghost_trading") or {}).get("positions") or {}
+        cand_tids = sorted({
+            str(p.get("trade_id") or "").strip()
+            for p in raw_positions.values()
+            if isinstance(p, dict)
+            and str(p.get("mode") or "ghost").lower() != "live"
+            and str(p.get("trade_id") or "").strip()
+        })
+        closed_tids: set[str] = set()
+        if cand_tids:
+            ph = ",".join("?" * len(cand_tids))
+            closed_tids = {
+                str(r[0])
+                for r in conn.execute(
+                    f"SELECT trade_id FROM trade_outcomes WHERE wallet='ghost' AND status='closed' AND trade_id IN ({ph})",
+                    cand_tids,
+                ).fetchall()
+                if r and r[0]
+            }
+        positions = {
+            sym: pos for sym, pos in raw_positions.items()
+            if not (
+                isinstance(pos, dict)
+                and str(pos.get("mode") or "ghost").lower() != "live"
+                and str(pos.get("trade_id") or "").strip() in closed_tids
+            )
+        }
         out["open_positions"] = len(positions)
         out["open_symbols"] = sorted(positions)[:10]
         live_held = {

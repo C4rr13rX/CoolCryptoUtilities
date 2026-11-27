@@ -892,7 +892,53 @@ def _profit_numbers() -> dict:
             out["profit_factor"] = 999.0
         out["net_pl"] = round(out["net_pl"], 6)
     except Exception:
-        pass
+        try:
+            import sqlite3 as _sq
+            from services.trading_accounting import QueryOnlyAccountingDb, is_verified_tx_hash
+
+            db_file = Path(os.getenv("TRADING_DB_PATH") or (ROOT / "storage" / "trading_cache.db"))
+            if db_file.exists():
+                settled = QueryOnlyAccountingDb(db_file).settled_live_outcome_summary()
+                out["live_trades"] = int(settled.get("settled_closed") or 0)
+                out["net_pl"] = round(float(settled.get("settled_net_profit") or 0.0), 6)
+                con = _sq.connect(str(db_file), timeout=1.5)
+                con.execute("PRAGMA query_only = ON")
+                try:
+                    by_oid = set()
+                    by_tid = set()
+                    for (raw_d,) in con.execute("SELECT details FROM trading_ops WHERE status='live-exit'").fetchall() or []:
+                        try:
+                            d = json.loads(raw_d or "{}")
+                        except Exception:
+                            d = {}
+                        if isinstance(d, dict) and is_verified_tx_hash(d.get("tx_hash")):
+                            if d.get("outcome_id"):
+                                by_oid.add(str(d["outcome_id"]))
+                            if d.get("trade_id"):
+                                by_tid.add(str(d["trade_id"]))
+                    gw = gl = 0.0
+                    for oid, tid, net_p, raw_od in con.execute(
+                        "SELECT outcome_id, trade_id, net_profit, details FROM trade_outcomes WHERE wallet='live' AND status='closed'"
+                    ).fetchall() or []:
+                        try:
+                            od = json.loads(raw_od or "{}")
+                        except Exception:
+                            od = {}
+                        dtx = (od.get("tx_hash") or od.get("exit_tx_hash")) if isinstance(od, dict) else ""
+                        if is_verified_tx_hash(dtx) or str(oid or "") in by_oid or str(tid or "") in by_tid:
+                            val = float(net_p or 0.0)
+                            if val > 0.0:
+                                gw += val
+                            else:
+                                gl += abs(val)
+                    if gl > 0.0:
+                        out["profit_factor"] = round(gw / gl, 4)
+                    elif gw > 0.0:
+                        out["profit_factor"] = 999.0
+                finally:
+                    con.close()
+        except Exception:
+            pass
 
     # Capital that entered a position and never came back out.
     try:

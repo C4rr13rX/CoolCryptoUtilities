@@ -1194,6 +1194,24 @@ class TradingDatabase:
         with self._cursor() as cur:
             return summarize_settled_live_cursor(cur)
 
+    def closed_ghost_trade_ids(self, trade_ids: Iterable[str]) -> set[str]:
+        wanted = sorted({str(t or "").strip() for t in trade_ids if str(t or "").strip()})
+        if not wanted:
+            return set()
+        ph = ",".join("?" * len(wanted))
+        with self._cursor() as cur:
+            cur.execute(
+                f"SELECT trade_id FROM trade_outcomes WHERE wallet='ghost' AND status='closed' AND trade_id IN ({ph})",
+                wanted,
+            )
+            rows = cur.fetchall() or []
+            out: set[str] = set()
+            for r in rows:
+                val = r["trade_id"] if hasattr(r, "keys") and "trade_id" in r.keys() else r[0]
+                if val:
+                    out.add(str(val))
+            return out
+
     # ------------------------------------------------------------------
     # Balance operations
     # ------------------------------------------------------------------

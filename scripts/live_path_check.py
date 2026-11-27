@@ -256,10 +256,14 @@ def check_ghost(now: float) -> Link:
             (now - 3600,)))[0][0]
         # The top refusal status in the same window names the gate that is
         # eating them, so the operator does not have to go and find it.
-        # Exclude non-refusal scheduler audit traces (e.g. entry-arbitration).
+        # Exclude non-refusal scheduler audit traces (entry-arbitration and
+        # entry-deferred-label-horizon, which only fires when >=1 real-horizon
+        # enter candidate survives to take the tick).
         refusals = list(c.execute(
             "SELECT status, COUNT(*) FROM trading_ops WHERE action='hold' "
-            "AND status LIKE 'entry-%' AND status != 'entry-arbitration' AND ts > ? "
+            "AND status LIKE 'entry-%' "
+            "AND status NOT IN ('entry-arbitration', 'entry-deferred-label-horizon') "
+            "AND ts > ? "
             "GROUP BY status ORDER BY COUNT(*) DESC LIMIT 1",
             (now - 3600,)))
     except Exception as exc:

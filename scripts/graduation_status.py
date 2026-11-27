@@ -638,7 +638,16 @@ def _code_staleness() -> str:
     import subprocess
 
     def _sh(args, timeout=6.0):
-        return subprocess.run(args, capture_output=True, text=True, timeout=timeout).stdout
+        proc = subprocess.run(
+            args,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            cwd=str(ROOT),
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"rc={proc.returncode}")
+        return proc.stdout
 
     try:
         out = _sh(["powershell", "-NoProfile", "-Command",
@@ -673,7 +682,9 @@ def _code_staleness() -> str:
         log = _sh(["git", "log", "--since", since, "--format=%h %s",
                    "--", "trading/", "services/", "main.py", "bot.py",
                    "router_wallet.py"]).strip()
-        head = _sh(["git", "rev-parse", "--short", "HEAD"]).strip() or "?"
+        head = _sh(["git", "rev-parse", "--short", "HEAD"]).strip()
+        if not head:
+            return "  CODE: UNKNOWN -- could not read git HEAD"
     except Exception as exc:  # noqa: BLE001
         return "  CODE: UNKNOWN -- could not read git history (%s)" % type(exc).__name__
 
@@ -727,12 +738,18 @@ def render(r: dict) -> str:
     # strategies leaving. Printed here so nobody has to go and find it.
     pop = r.get("populations") or {}
     counts = pop.get("counts") or {}
+    pop_ok = pop.get("ok") or {}
     if counts:
+        comm_disp = (
+            "%s (registry unreadable)" % counts.get("commissioned", "?")
+            if pop_ok.get("commissioned") is False
+            else "%s" % counts.get("commissioned", "?")
+        )
         A("    ^ that %s is the EVIDENCED population (has recorded an "
           "outcome). It is not the population." % counts.get("evidenced", "?"))
         A("      offered a tick %s  |  commissioned %s  |  evidenced %s  "
           "|  known %s" % (
-              counts.get("offered", "?"), counts.get("commissioned", "?"),
+              counts.get("offered", "?"), comm_disp,
               counts.get("evidenced", "?"), counts.get("known", "?")))
         A("      any share of 'the population' uses KNOWN %s; a share of "
           "'strategies that have traded' uses EVIDENCED %s. Say which." % (
@@ -828,10 +845,10 @@ def render(r: dict) -> str:
                 (l.get("name") or "")[:11],
                 # 52 was too narrow to carry a diagnosis. Step 6's detail now
                 # leads with the shortfall (ghost_samples=0 of 20 needed) and
-                # then names the measured ghost_reason, which is 85 characters
-                # and was being cut at exactly the point where it stopped
-                # repeating the mechanism name and started saying something.
-                (l.get("detail") or "")[:86],
+                # then names the measured ghost_reason, and Step 3's refusal
+                # status + count ("...top refusal entry-refused-strategy-edge x6")
+                # needs ~95-110 chars so the count is never sliced off.
+                (l.get("detail") or "")[:112],
             ))
         first = r.get("first_failing_link")
         if first:

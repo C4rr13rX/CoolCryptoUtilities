@@ -469,6 +469,92 @@ def _classify(entry: Dict[str, Any], reg_row: Dict[str, Any], prog: Dict[str, An
     )
 
 
+_EARLY_ATF_LIVE_MAX_TS = 1788470000.0
+
+
+def _settled_live_outcomes_fallback(has_atf_context: bool = False) -> Dict[str, Dict[str, Any]]:
+    """Reconcile tx-verified settled live outcomes per strategy when strategy_registry.json is unreadable."""
+    import json
+    import os
+    import sqlite3
+    from pathlib import Path
+    from services.trading_accounting import is_verified_tx_hash
+
+    out: Dict[str, Dict[str, Any]] = {}
+    if os.getenv("PYTEST_CURRENT_TEST") and not os.getenv("TRADING_DB_PATH"):
+        return out
+    try:
+        root = Path(__file__).resolve().parents[1]
+        db_file = Path(os.getenv("TRADING_DB_PATH") or (root / "storage" / "trading_cache.db"))
+        if not db_file.exists():
+            return out
+        con = sqlite3.connect(str(db_file), timeout=1.5)
+        con.execute("PRAGMA busy_timeout = 1500")
+        con.execute("PRAGMA query_only = ON")
+        con.row_factory = sqlite3.Row
+        try:
+            by_oid: Dict[str, str] = {}
+            by_tid: Dict[str, str] = {}
+            for op in con.execute("SELECT details FROM trading_ops WHERE status='live-exit'").fetchall() or []:
+                try:
+                    det = json.loads(op["details"] or "{}")
+                except Exception:
+                    det = {}
+                if not isinstance(det, dict):
+                    continue
+                txh = str(det.get("tx_hash") or "").strip()
+                if not is_verified_tx_hash(txh):
+                    continue
+                oid = str(det.get("outcome_id") or "").strip()
+                tid = str(det.get("trade_id") or "").strip()
+                if oid:
+                    by_oid[oid] = txh
+                if tid and tid not in by_tid:
+                    by_tid[tid] = txh
+
+            rows = con.execute(
+                "SELECT outcome_id, trade_id, ts, wallet, status, net_profit, details "
+                "FROM trade_outcomes WHERE status='closed'"
+            ).fetchall() or []
+            for r in rows:
+                try:
+                    det = json.loads(r["details"] or "{}")
+                except Exception:
+                    det = {}
+                if not isinstance(det, dict):
+                    det = {}
+                mode = str(det.get("mode") or r["wallet"] or "").strip().lower()
+                if mode != "live":
+                    continue
+                oid = str(r["outcome_id"] or "").strip()
+                tid = str(r["trade_id"] or "").strip()
+                direct_tx = str(det.get("tx_hash") or det.get("exit_tx_hash") or "").strip()
+                matched_tx = direct_tx if is_verified_tx_hash(direct_tx) else (by_oid.get(oid) or by_tid.get(tid) or "")
+                if not is_verified_tx_hash(matched_tx):
+                    continue
+                raw_sid = str(det.get("strategy_id") or "").strip()
+                ts_val = _f(r["ts"])
+                sid = raw_sid or ("atf_static" if (has_atf_context and ts_val <= _EARLY_ATF_LIVE_MAX_TS) else "unclassified")
+                profit = _f(r["net_profit"])
+                bucket = out.setdefault(
+                    sid,
+                    {"trades": 0, "wins": 0, "losses": 0, "total_profit": 0.0, "last_ts": 0.0},
+                )
+                bucket["trades"] += 1
+                if profit > 0.0:
+                    bucket["wins"] += 1
+                else:
+                    bucket["losses"] += 1
+                bucket["total_profit"] += profit
+                if ts_val > bucket["last_ts"]:
+                    bucket["last_ts"] = ts_val
+        finally:
+            con.close()
+    except Exception:
+        return {}
+    return out
+
+
 def collect(now: Optional[float] = None, ledger_path: Any = None) -> Dict[str, Any]:
     """Every strategy the system knows about, with its stage and its numbers.
 
@@ -508,9 +594,14 @@ def collect(now: Optional[float] = None, ledger_path: Any = None) -> Dict[str, A
         ledger_rows = {}
 
     ghost_only = _ghost_only_ids()
+    settled_live_map = (
+        _settled_live_outcomes_fallback(has_atf_context=("atf_static" in ledger_rows))
+        if not registry_ok
+        else {}
+    )
 
     rows: List[Dict[str, Any]] = []
-    for sid in sorted(set(reg_rows) | set(ledger_rows)):
+    for sid in sorted(set(reg_rows) | set(ledger_rows) | set(settled_live_map)):
         entry = ledger_rows.get(sid)
         entry = dict(entry) if isinstance(entry, dict) else {}
         reg_row = reg_rows.get(sid) or {}
@@ -532,6 +623,8 @@ def collect(now: Optional[float] = None, ledger_path: Any = None) -> Dict[str, A
         stage, status, status_reason, since = _classify(entry, reg_row, prog)
         ghost = _mode_block(entry.get("ghost"))
         live = _mode_block(entry.get("live"))
+        if live["trades"] == 0 and sid in settled_live_map:
+            live = _mode_block(settled_live_map[sid])
         last_ts = max(
             [t for t in (ghost["last_ts"], live["last_ts"]) if t is not None],
             default=None,
