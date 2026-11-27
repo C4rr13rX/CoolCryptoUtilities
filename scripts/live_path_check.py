@@ -293,10 +293,24 @@ def check_ledger() -> Link:
     if not data:
         return link.failed("ledger empty",
                            "outcomes are not reaching StrategyLedger.record()")
+    import re as _re
+    flood_re = _re.compile(
+        r"(?:^discovered_edgeforge_[0-9a-f]{6,}_[0-9a-f]{4,}|_sess_[0-9a-f]{4,}|^grad_ar_)",
+        _re.IGNORECASE,
+    )
+
+    def _rank_item(kv):
+        sid, entry = kv
+        ghost = (entry or {}).get("ghost") or {}
+        trades = int(ghost.get("trades", 0) or 0)
+        is_flood = bool(flood_re.search(str(sid or "")))
+        tier = 0 if (trades > 0 and not is_flood) else (1 if trades > 0 else 2)
+        return (tier, -trades, 1 if is_flood else 0, str(sid or ""))
+
     rows = []
-    for sid, entry in data.items():
-        ghost = entry.get("ghost") or {}
-        rows.append("%s %d/%d" % (sid, ghost.get("wins", 0), ghost.get("trades", 0)))
+    for sid, entry in sorted(data.items(), key=_rank_item):
+        ghost = (entry or {}).get("ghost") or {}
+        rows.append("%s %d/%d" % (sid, int(ghost.get("wins", 0) or 0), int(ghost.get("trades", 0) or 0)))
     return link.passed("; ".join(rows))
 
 
@@ -537,6 +551,26 @@ def check_profit() -> Link:
         from services import strategy_registry
         rows = strategy_registry.list_strategies()
     except Exception as exc:
+        try:
+            from services.trading_accounting import QueryOnlyAccountingDb
+            db_path = os.getenv("TRADING_DB_PATH") or str(ROOT / "storage" / "trading_cache.db")
+            if Path(db_path).exists():
+                settled = QueryOnlyAccountingDb(db_path).settled_live_outcome_summary()
+                s_trades = int(settled.get("settled_closed") or 0)
+                if s_trades > 0:
+                    s_total = float(settled.get("settled_net_profit") or 0.0)
+                    if s_total <= 0:
+                        return link.failed(
+                            "live P/L %+.4f over %d settled trades (fallback: registry unreadable)"
+                            % (s_total, s_trades),
+                            "run scripts/reconcile_books_from_outcomes.py --apply and keep demotion guards active",
+                        )
+                    return link.passed(
+                        "live P/L %+.4f over %d settled trades (fallback: registry unreadable)"
+                        % (s_total, s_trades)
+                    )
+        except Exception:
+            pass
         return link.unknown("registry unreadable: %s" % exc)
     total = 0.0
     trades = 0

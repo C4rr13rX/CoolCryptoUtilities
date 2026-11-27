@@ -36,6 +36,7 @@ from services.wallet_reconciliation import (  # noqa: E402
 from services.trading_accounting import (  # noqa: E402
     QueryOnlyAccountingDb,
     USD_STABLE_QUOTES,
+    is_verified_tx_hash,
     trading_accounting_snapshot,
 )
 
@@ -296,13 +297,14 @@ def _recent_live_swaps_fast(db: Any = None) -> list[Dict[str, Any]]:
         con.row_factory = sqlite3.Row
         try:
             raw_rows = []
+            swaps_window_sec = max(86400.0, _safe_float(os.getenv("BUS_RECENT_LIVE_SWAPS_WINDOW_SEC"), 7.0 * 86400.0))
             for st in ("live-entry", "live-exit", "live-swap-settled"):
                 raw_rows.extend(
                     con.execute(
                         "SELECT ts, chain, symbol, action, status, details "
                         "FROM trading_ops WHERE status = ? AND ts >= ? "
                         "ORDER BY ts DESC LIMIT 4",
-                        (st, now_ts - 86400.0),
+                        (st, now_ts - swaps_window_sec),
                     ).fetchall()
                 )
             # Prefer live-entry/live-exit metadata over live-swap-settled when both share a tx_hash.
@@ -351,6 +353,74 @@ _STRATEGY_READINESS_CACHE_LOCK = threading.RLock()
 _STRATEGY_READINESS_CACHE: Dict[str, Any] = {}
 _STRATEGY_READINESS_CACHE_TIME: float = 0.0
 _STRATEGY_READINESS_MTIME_NS: int = -1
+_EARLY_ATF_LIVE_MAX_TS = 1788470000.0
+
+
+def _settled_live_by_strategy(has_atf_context: bool = False) -> Dict[str, Dict[str, Any]]:
+    """Reconcile tx-verified closed live outcomes per strategy when ledger/registry live counters are empty."""
+    out: Dict[str, Dict[str, Any]] = {}
+    try:
+        db_file = _resolve_db_file(None)
+        if not db_file.exists():
+            return out
+        con = _open_query_only_sqlite(db_file, timeout=1.5)
+        con.row_factory = __import__("sqlite3").Row
+        try:
+            by_oid: Dict[str, str] = {}
+            by_tid: Dict[str, str] = {}
+            for op in con.execute("SELECT details FROM trading_ops WHERE status='live-exit'").fetchall() or []:
+                try:
+                    det = json.loads(op["details"] or "{}")
+                except Exception:
+                    det = {}
+                if not isinstance(det, dict):
+                    continue
+                txh = str(det.get("tx_hash") or "").strip()
+                if not is_verified_tx_hash(txh):
+                    continue
+                oid = str(det.get("outcome_id") or "").strip()
+                tid = str(det.get("trade_id") or "").strip()
+                if oid:
+                    by_oid[oid] = txh
+                if tid and tid not in by_tid:
+                    by_tid[tid] = txh
+
+            rows = con.execute(
+                "SELECT outcome_id, trade_id, ts, wallet, status, net_profit, details "
+                "FROM trade_outcomes WHERE status='closed'"
+            ).fetchall() or []
+            for r in rows:
+                try:
+                    det = json.loads(r["details"] or "{}")
+                except Exception:
+                    det = {}
+                if not isinstance(det, dict):
+                    det = {}
+                mode = str(det.get("mode") or r["wallet"] or "").strip().lower()
+                if mode != "live":
+                    continue
+                oid = str(r["outcome_id"] or "").strip()
+                tid = str(r["trade_id"] or "").strip()
+                direct_tx = str(det.get("tx_hash") or det.get("exit_tx_hash") or "").strip()
+                matched_tx = direct_tx if is_verified_tx_hash(direct_tx) else (by_oid.get(oid) or by_tid.get(tid) or "")
+                if not is_verified_tx_hash(matched_tx):
+                    continue
+                raw_sid = str(det.get("strategy_id") or "").strip()
+                ts_val = _safe_float(r["ts"])
+                sid = raw_sid or ("atf_static" if (has_atf_context and ts_val <= _EARLY_ATF_LIVE_MAX_TS) else "unclassified")
+                profit = _safe_float(r["net_profit"])
+                bucket = out.setdefault(sid, {"trades": 0, "wins": 0, "losses": 0, "total_profit": 0.0})
+                bucket["trades"] += 1
+                if profit > 0.0:
+                    bucket["wins"] += 1
+                else:
+                    bucket["losses"] += 1
+                bucket["total_profit"] += profit
+        finally:
+            con.close()
+    except Exception:
+        return {}
+    return out
 
 
 def strategy_readiness(include_lifetime: bool = False) -> Dict[str, Any]:
@@ -402,6 +472,12 @@ def strategy_readiness(include_lifetime: bool = False) -> Dict[str, Any]:
         except Exception:
             strategy_registry = None
 
+    settled_live_map = (
+        _settled_live_by_strategy(has_atf_context=("atf_static" in data))
+        if (not is_pytest or bool(os.getenv("TRADING_DB_PATH")))
+        else {}
+    )
+
     non_flood_keys = [sid for sid in data.keys() if not _is_flood_strategy_id(sid)]
     non_flood_keys.sort()
     for sid in non_flood_keys:
@@ -419,12 +495,19 @@ def strategy_readiness(include_lifetime: bool = False) -> Dict[str, Any]:
             ghost_ready.append(sid)
         if approved:
             live_ready.append(sid)
-        lifetime = {}
+        lifetime: Dict[str, Any] = {}
         if strategy_registry is not None:
             try:
-                lifetime = strategy_registry.lifetime_metrics(sid)
+                lifetime = dict(strategy_registry.lifetime_metrics(sid) or {})
             except Exception:
                 lifetime = {}
+        live_trades_count = int(live.get("trades", 0) or 0)
+        live_profit_val = live.get("total_profit")
+        if live_trades_count == 0 and sid in settled_live_map:
+            live_trades_count = int(settled_live_map[sid]["trades"])
+            live_profit_val = float(settled_live_map[sid]["total_profit"])
+        if include_lifetime and not lifetime.get("live") and sid in settled_live_map:
+            lifetime["live"] = dict(settled_live_map[sid])
         rows.append({
             "strategy_id": sid,
             "ghost_trades": trades,
@@ -432,8 +515,8 @@ def strategy_readiness(include_lifetime: bool = False) -> Dict[str, Any]:
             "ghost_win_rate": (wins / trades) if trades else None,
             "ghost_profit": ghost.get("total_profit"),
             "live_approved": approved,
-            "live_trades": int(live.get("trades", 0) or 0),
-            "live_profit": live.get("total_profit"),
+            "live_trades": live_trades_count,
+            "live_profit": live_profit_val,
             "lifetime": lifetime,
         })
     res = {
@@ -442,7 +525,7 @@ def strategy_readiness(include_lifetime: bool = False) -> Dict[str, Any]:
         "live_ready_ids": live_ready,
         "ghost_ready": bool(ghost_ready),
         "live_ready": bool(live_ready),
-        "is_live_trading": any(r["live_trades"] > 0 for r in rows),
+        "is_live_trading": any(r["live_approved"] and r["live_trades"] > 0 for r in rows),
         "counts": {
             "total": len(rows),
             "ghost_ready": len(ghost_ready),
@@ -853,6 +936,7 @@ class BusScheduleView(APIView):
             live_approved_sids.update(["money_button", "money_button_dip"])
 
         live_schedule = []
+        pending_ghost_route_directives = []
 
         if isinstance(scheduler, list):
             for entry in scheduler:
@@ -902,7 +986,7 @@ class BusScheduleView(APIView):
                 if dir_sid in live_approved_sids:
                     live_schedule.append(sched_item)
                 else:
-                    ghost_schedule.append(sched_item)
+                    pending_ghost_route_directives.append(sched_item)
 
         # Open ghost positions held by the trading bots. Route directives are
         # transient (only present the moment a strategy fires), so without this
@@ -913,12 +997,42 @@ class BusScheduleView(APIView):
             for d in route_diagnostics
             if d.get("symbol")
         }
+        accounting_snap = _cached_accounting(db)
         open_positions = snapshot.get("positions") if isinstance(snapshot, dict) else {}
         # Fallback: older/running engine snapshots project a slim position dict
         # without horizon/strategy_id. The persisted ghost state keeps the full
         # position dicts, so enrich from there when the snapshot lacks them —
         # this makes the sell-high timeframe label work without an engine restart.
         state_positions = _cached_state_positions(db)
+        closed_ghost_tids: set[str] = set()
+        if isinstance(open_positions, dict) and open_positions:
+            cand_tids = sorted({
+                str((p or {}).get("trade_id") or (state_positions.get(str((p or {}).get("symbol") or k or "").upper()) or {}).get("trade_id") or "").strip()
+                for k, p in open_positions.items()
+                if isinstance(p, dict)
+            } - {""})
+            if cand_tids:
+                try:
+                    db_file = _resolve_db_file(db)
+                    if db_file.exists():
+                        con = _open_query_only_sqlite(db_file, timeout=1.0)
+                        try:
+                            ph = ",".join("?" * len(cand_tids))
+                            closed_ghost_tids = {
+                                str(r[0])
+                                for r in con.execute(
+                                    f"SELECT trade_id FROM trade_outcomes WHERE wallet='ghost' AND status='closed' AND trade_id IN ({ph})",
+                                    cand_tids,
+                                ).fetchall()
+                                if r and r[0]
+                            }
+                        finally:
+                            con.close()
+                except Exception:
+                    closed_ghost_tids = set()
+
+        open_ghost_symbols: set[str] = set()
+        ghost_open_acc = (accounting_snap.get("ghost") or {}).get("open")
         if isinstance(open_positions, dict):
             for raw_symbol, pos in open_positions.items():
                 if not isinstance(pos, dict):
@@ -944,6 +1058,18 @@ class BusScheduleView(APIView):
                 )
                 pos_mode = str(pos.get("mode") or fallback.get("mode") or "ghost").lower()
                 is_live_pos = pos_mode == "live" or (strategy_id and strategy_id in live_approved_sids)
+                if not is_live_pos:
+                    pos_tid = str(pos.get("trade_id") or fallback.get("trade_id") or "").strip()
+                    if pos_tid and pos_tid in closed_ghost_tids:
+                        continue
+                    if (
+                        not pos_tid
+                        and not use_mock_db
+                        and ghost_open_acc is not None
+                        and int(ghost_open_acc or 0) == 0
+                        and symbol not in state_positions
+                    ):
+                        continue
                 pos_item = {
                     "symbol": symbol,
                     "action": "hold",
@@ -963,6 +1089,7 @@ class BusScheduleView(APIView):
                 if is_live_pos:
                     live_schedule.append(pos_item)
                 else:
+                    open_ghost_symbols.add(symbol)
                     ghost_schedule.append(pos_item)
 
         # The ATF static quote-scout lane is intentionally ghost-only and does
@@ -1015,6 +1142,14 @@ class BusScheduleView(APIView):
                         "pair_address": pos.get("pair_address"),
                     }
                 )
+
+        valid_ghost_exit_symbols = open_ghost_symbols | atf_position_symbols | set(state_positions.keys())
+        for g_item in pending_ghost_route_directives:
+            if str(g_item.get("action") or "").strip().lower() == "exit":
+                g_sym = str(g_item.get("symbol") or "").strip().upper()
+                if g_sym not in valid_ghost_exit_symbols:
+                    continue
+            ghost_schedule.append(g_item)
 
         for action in atf_pending_actions:
             symbol = str(action.get("symbol") or action.get("pair") or action.get("token") or "").upper()
@@ -1095,6 +1230,7 @@ class BusScheduleView(APIView):
                 for mb_sym, mb_sid, mb_hz in [
                     ("WETH-USDC", "money_button", "10m"),
                     ("WETH-USDT", "money_button_dip", "30m"),
+                    ("ETH-USDT", "money_button_dip", "30m"),
                     ("MORPHO-USDC", "money_button_dip", "30m"),
                 ]:
                     if _seg is not None:
@@ -1183,7 +1319,6 @@ class BusScheduleView(APIView):
         live_ramp = {}
         if isinstance(capital_plan, dict):
             live_ramp = capital_plan.get("live_ramp_schedule") or {}
-        accounting_snap = _cached_accounting(db)
 
         payload = {
             "available": bool(snapshot),

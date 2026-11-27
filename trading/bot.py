@@ -11432,10 +11432,28 @@ class TradingBot:
                 })
                 return decision
             if not outcome_inserted:
+                reconciled_closed = False
+                if outcome_inserted is False and not pos_is_live:
+                    remaining_dup = max(0.0, held_size - exit_size)
+                    self._claim_position_symbol(symbol)
+                    if remaining_dup <= 1e-6:
+                        self.positions.pop(symbol, None)
+                        if isinstance(getattr(self, "active_exposure", None), dict):
+                            self.active_exposure.pop(symbol, None)
+                        reconciled_closed = True
+                    else:
+                        pos["size"] = remaining_dup
+                        pos["exit_sequence"] = exit_sequence
+                        self.positions[symbol] = pos
+                    try:
+                        self._save_state()
+                    except Exception:
+                        pass
                 decision.update({
                     "status": "duplicate-outcome",
                     "reason": "outcome_id_already_committed",
                     "outcome_id": outcome_id,
+                    "reconciled_closed": reconciled_closed,
                 })
                 return decision
             pos["exit_sequence"] = exit_sequence
@@ -14209,6 +14227,8 @@ class TradingBot:
                 # to fire zero times in 7 days without anybody noticing.
                 with _SYMBOL_LAST_TICK_LOCK:
                     _STALE_SWEEP_IN_FLIGHT.pop(key, None)
+                if bool((decision or {}).get("reconciled_closed")):
+                    continue
                 try:
                     self.db.log_trade(
                         wallet="ghost",
