@@ -22,15 +22,23 @@ from __future__ import annotations
 
 import ast
 import concurrent.futures
+import importlib as _importlib
 import json
 import logging
 import math
 import re
+import sys as _sys_mod
 import threading
 import time
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+if "tools.wizard_learning.context_and_data_engine" in _sys_mod.modules:
+    try:
+        _importlib.reload(_sys_mod.modules["tools.wizard_learning.context_and_data_engine"])
+    except Exception:
+        pass
 
 _logger = logging.getLogger("FastConversationalEngine")
 

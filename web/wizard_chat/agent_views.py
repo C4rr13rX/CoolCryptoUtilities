@@ -27,6 +27,7 @@ _LOCALHOST_ADDRESSES = {"127.0.0.1", "::1", "localhost"}
 _HOT_RELOAD_LOCK = threading.Lock()
 _MODULE_MTIMES: dict[str, int] = {}
 _WATCHED_MODULES = (
+    "tools.wizard_learning.context_and_data_engine",
     "tools.wizard_learning.codiblem_semantic_router",
     "tools.wizard_learning.compositional_domain_coder",
     "tools.c0d3rV2.enterprise_stem_synth",

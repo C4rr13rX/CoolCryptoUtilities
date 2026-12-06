@@ -151,6 +151,7 @@ def extract_modeling_subject_and_features(prompt: str) -> Tuple[str, str, List[s
         core = raw[: with_m.start()].strip()
 
     # Strip conversational greetings / multi-sentence preamble before extracting domain entity
+    s = core
     if "." in s and len(s) > 90:
         s = s.split(".")[-1].strip() or s
     s = re.sub(

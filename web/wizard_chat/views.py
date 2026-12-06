@@ -391,6 +391,52 @@ def _wizard_ask(
                 continue
         return fallback_candidate
 
+    def _query_federated_cluster(q_text: str) -> dict | None:
+        cluster_peers = [
+            p.strip().rstrip("/")
+            for p in os.getenv(
+                "WIZARD_CLUSTER_CHAT_PEERS",
+                "http://10.0.0.2:39106,http://10.0.0.3:39105,http://10.0.0.5:39107",
+            ).split(",")
+            if p.strip()
+        ]
+        b64_q = base64.urlsafe_b64encode(q_text.encode("utf-8")).decode("ascii").rstrip("=")
+        for c_peer in cluster_peers:
+            if c_peer == norm_ep:
+                continue
+            try:
+                c_req = urllib.request.Request(
+                    f"{c_peer}/brain/predict/multi",
+                    data=json.dumps(
+                        {"target_pool": 4, "streams": [{"pool_id": 1, "frame": b64_q}]}
+                    ).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(c_req, timeout=0.45) as c_resp:
+                    c_raw = json.loads(c_resp.read().decode("utf-8", errors="replace"))
+                c_conf = float(c_raw.get("integrated_confidence") or 0.0)
+                c_ans_b64 = c_raw.get("answer")
+                if c_ans_b64 and c_conf >= 0.65 and not c_raw.get("outside_grounding"):
+                    pad = "=" * ((4 - len(c_ans_b64) % 4) % 4)
+                    c_ans = base64.urlsafe_b64decode(c_ans_b64 + pad).decode("utf-8", errors="replace").strip()
+                    if c_ans:
+                        return {
+                            "question": q_text,
+                            "answer": c_ans,
+                            "decoder": "federated_cluster",
+                            "confidence": c_conf,
+                            "integrated_confidence": c_conf,
+                            "confidence_tier": "high" if c_conf >= 0.80 else "medium",
+                            "hypothesis": False,
+                            "winning_pool": f"cluster:{c_peer}",
+                            "activated_concepts": ["pool:federated_cluster", c_peer],
+                            "session_id": sid,
+                        }
+            except Exception:
+                continue
+        return None
+
     # 0a. Live dynamic context (time/date/world-clock/location) & inline JSON/CSV data (<0.4ms)
     if not slow_ep:
         try:
@@ -508,6 +554,10 @@ def _wizard_ask(
                 except Exception:
                     pass
 
+        c_hit = _query_federated_cluster(text)
+        if c_hit is not None:
+            return c_hit
+
         try:
             enqueue_hypothesis_async(text, endpoint=norm_ep)
         except Exception:
@@ -541,6 +591,10 @@ def _wizard_ask(
             v_data = _call_chat(v)
             if v_data and v_data.get("decoder") == "multi_pool" and not v_data.get("hypothesis", False):
                 return v_data
+
+    c_hit = _query_federated_cluster(text)
+    if c_hit is not None:
+        return c_hit
 
     if data:
         return data

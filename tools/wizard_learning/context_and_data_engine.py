@@ -135,20 +135,20 @@ def resolve_time_date_location(text: str, ctx: Dict[str, Any]) -> Optional[Dict[
     # B. Calendar arithmetic: tomorrow, yesterday, in N days, days until X
     today_dt = datetime.date(int(ctx["year"]), datetime.datetime.strptime(ctx["month"], "%B").month, int(ctx["day"]))
 
-    if "tomorrow" in low and any(w in low for w in ("date", "day", "what")):
+    if re.search(r"\b(?:tomorrow'?s?\s+date|date\s+tomorrow|what\s+(?:day|date)\s+is\s+tomorrow)\b", low):
         tmrw = today_dt + datetime.timedelta(days=1)
         payload = {"relative": "tomorrow", "date_iso": tmrw.isoformat(), "weekday": tmrw.strftime("%A"), "date_human": f"{tmrw.strftime('%A, %B')} {tmrw.day}, {tmrw.year}"}
         ans = f"Tomorrow is **{payload['date_human']}** (`{payload['date_iso']}`)."
         return {"question": text, "answer": _format_answer_if_requested(ans, low, payload), "decoder": "context_clock", "confidence": 1.0, "confidence_tier": "high", "hypothesis": False, "activated_concepts": ["tool:context_clock", "calendar:tomorrow"]}
 
-    if "yesterday" in low and any(w in low for w in ("date", "day", "what")):
+    if re.search(r"\b(?:yesterday'?s?\s+date|date\s+yesterday|what\s+(?:day|date)\s+was\s+yesterday)\b", low):
         yest = today_dt - datetime.timedelta(days=1)
         payload = {"relative": "yesterday", "date_iso": yest.isoformat(), "weekday": yest.strftime("%A"), "date_human": f"{yest.strftime('%A, %B')} {yest.day}, {yest.year}"}
         ans = f"Yesterday was **{payload['date_human']}** (`{payload['date_iso']}`)."
         return {"question": text, "answer": _format_answer_if_requested(ans, low, payload), "decoder": "context_clock", "confidence": 1.0, "confidence_tier": "high", "hypothesis": False, "activated_concepts": ["tool:context_clock", "calendar:yesterday"]}
 
     in_days = re.search(r"\b(?:in|after)\s+(\d+)\s+days?\b", low)
-    if in_days and any(w in low for w in ("date", "day", "what")):
+    if in_days and re.search(r"\b(?:what\s+(?:date|day)|date\s+(?:in|after))\b", low):
         n = int(in_days.group(1))
         fut = today_dt + datetime.timedelta(days=n)
         payload = {"offset_days": n, "date_iso": fut.isoformat(), "weekday": fut.strftime("%A"), "date_human": f"{fut.strftime('%A, %B')} {fut.day}, {fut.year}"}
