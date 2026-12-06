@@ -36,8 +36,9 @@ except Exception:
 
 DEFAULT_CLUSTER_ENDPOINTS: List[Tuple[str, str, str]] = [
     ("local_primary_8090", "http://127.0.0.1:8090/health", "Pegasus Local W1z4rD Node (:8090)"),
-    ("lan_desktop_39106", "http://10.0.0.5:39106/health", "DESKTOP-6E34B18 LAN Worker (10.0.0.5:39106)"),
-    ("lan_pegasus_seed_39105", "http://10.0.0.2:39105/health", "Pegasus LAN Cluster Seed (10.0.0.2:39105)"),
+    ("lan_pegasus_seed_39105", "http://10.0.0.3:39105/health", "Pegasus LAN Cluster Seed (10.0.0.3:39105)"),
+    ("lan_wreck_39106", "http://10.0.0.2:39106/health", "Wreck LAN Worker SSD (10.0.0.2:39106)"),
+    ("lan_cluster1_39107", "http://10.0.0.5:39107/health", "Cluster1 LAN Worker 1TB HDD (10.0.0.5:39107)"),
     ("ssh_staging_shard_39096", "http://127.0.0.1:39096/health", "SSH Cold-Shard Staging Worker (:39096)"),
 ]
 
@@ -436,9 +437,9 @@ ORDER BY l.tenant_id, l.posted_at DESC;
     py_title = ""
     py_code = ""
 
-    # 1. Multi-PC Health Probe Script (`8090`, `39106`, `39105`)
-    if ("health" in low or "probe" in low) and any(p in low for p in ("8090", "39106", "39105", "10.0.0.5", "cluster")):
-        py_title = "Multi-PC W1z4rD Cluster Health Probe (`127.0.0.1:8090` + `10.0.0.5:39106`)"
+    # 1. Multi-PC Health Probe Script (`8090`, `39105`, `39106`, `39107`)
+    if ("health" in low or "probe" in low) and any(p in low for p in ("8090", "39105", "39106", "39107", "10.0.0.2", "10.0.0.3", "10.0.0.5", "cluster")):
+        py_title = "Multi-PC W1z4rD Cluster Health Probe (`Pegasus 10.0.0.3:39105` + `Wreck 10.0.0.2:39106` + `Cluster1 10.0.0.5:39107`)"
         py_code = """import concurrent.futures
 import json
 import time
@@ -447,7 +448,9 @@ from typing import Any
 
 ENDPOINTS = [
     ("local_wizard_8090", "http://127.0.0.1:8090/health"),
-    ("lan_desktop_39106", "http://10.0.0.5:39106/health"),
+    ("lan_pegasus_seed_39105", "http://10.0.0.3:39105/health"),
+    ("lan_wreck_39106", "http://10.0.0.2:39106/health"),
+    ("lan_cluster1_39107", "http://10.0.0.5:39107/health"),
 ]
 
 def probe_node(name: str, url: str, timeout: float = 0.6) -> dict[str, Any]:
@@ -1550,8 +1553,9 @@ class EnterpriseStemSynthTool(Tool):
 class ClusterOpsProbeTool(Tool):
     name = "wizard_cluster_probe"
     description = (
-        "Probe local and multi-PC LAN W1z4rD cluster endpoints (127.0.0.1:8090, "
-        "10.0.0.5:39106, 10.0.0.2:39105, 127.0.0.1:39096) and host memory status."
+        "Probe local and 3-PC LAN W1z4rD cluster endpoints (127.0.0.1:8090, "
+        "10.0.0.3:39105 Pegasus, 10.0.0.2:39106 Wreck, 10.0.0.5:39107 Cluster1, "
+        "127.0.0.1:39096) and host memory status."
     )
     use_when = "Use when asked for cluster health, reachable LAN nodes, or multi-PC memory status."
     params_schema = {"timeout": "float — optional per-node HTTP timeout in seconds (default 0.45)"}
