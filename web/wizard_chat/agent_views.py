@@ -10,7 +10,10 @@ the panel onto a wider interface someday.
 """
 from __future__ import annotations
 
+import importlib
 import json
+import sys
+import threading
 import uuid
 from pathlib import Path
 
@@ -21,6 +24,44 @@ from django.views.decorators.csrf import csrf_exempt
 
 
 _LOCALHOST_ADDRESSES = {"127.0.0.1", "::1", "localhost"}
+_HOT_RELOAD_LOCK = threading.Lock()
+_MODULE_MTIMES: dict[str, int] = {}
+_WATCHED_MODULES = (
+    "tools.wizard_learning.codiblem_semantic_router",
+    "tools.wizard_learning.compositional_domain_coder",
+    "tools.c0d3rV2.enterprise_stem_synth",
+    "tools.wizard_learning.fast_conversational_engine",
+    "wizard_chat.agent_runner",
+)
+
+
+def maybe_hot_reload_wizard_modules() -> list[str]:
+    """Reload edited wizard/c0d3rV2 Python modules in-place (<0.2ms stat check) so
+    long-lived Waitress workers reflect agent tooling upgrades without downtime."""
+    reloaded: list[str] = []
+    with _HOT_RELOAD_LOCK:
+        for mod_name in _WATCHED_MODULES:
+            mod = sys.modules.get(mod_name)
+            if mod is None:
+                continue
+            mod_file = getattr(mod, "__file__", None)
+            if not mod_file:
+                continue
+            try:
+                mtime_ns = Path(mod_file).stat().st_mtime_ns
+            except OSError:
+                continue
+            prev_ns = _MODULE_MTIMES.get(mod_name)
+            if prev_ns is None:
+                _MODULE_MTIMES[mod_name] = mtime_ns
+            elif mtime_ns != prev_ns:
+                try:
+                    importlib.reload(mod)
+                    _MODULE_MTIMES[mod_name] = mtime_ns
+                    reloaded.append(mod_name)
+                except Exception:
+                    pass
+    return reloaded
 
 
 def _is_localhost(request) -> bool:
@@ -81,6 +122,7 @@ class WizardChatAgentView(View):
         if not text:
             return JsonResponse({"error": "text required"}, status=400)
 
+        maybe_hot_reload_wizard_modules()
         from . import agent_runner
         from .conversation import STORE as CONV_STORE
         from tools.wizard_learning.runtime_context import build_runtime_context

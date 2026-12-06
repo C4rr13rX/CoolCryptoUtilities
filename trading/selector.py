@@ -1191,6 +1191,13 @@ def _build_market_stream(*, symbol: str, chain: str) -> MarketDataStream:
             stream._ws_disabled = True
             stream._ws_disabled_reason = "base_rest_consensus"
             stream.url = None
+            if not (os.getenv("PRICE_CONSENSUS_SOURCES") or "").strip():
+                stream.consensus_sources = 1
+            if not (os.getenv("REST_POLL_INTERVAL_MAX") or "").strip():
+                stream._max_rest_interval = min(
+                    float(getattr(stream, "_max_rest_interval", 30.0) or 30.0),
+                    30.0,
+                )
         except AttributeError:
             pass
     return stream

@@ -605,12 +605,21 @@ def synthesize_verified_code(prompt: str, *, allow_web_lookup: bool = True) -> O
        and trains `:8095` directly (`zero hardcoded per-noun template tricks`)."""
     raw = (prompt or "").strip()
     low = raw.lower()
-    if not low or re.match(r"^(?:what\s+(?:is|are|does|happens)|explain|define|why\s+|how\s+does|compare|summarize|look\s+up|suppose\s+|predict\s+|analyze\s+)\b", low):
+    if not low or re.match(r"^(?:what\s+(?:is\s+(?:ohm|newton|hooke|the\s+capital)|are\s+your|does\s+your)|explain\s+what|define\s+|why\s+|how\s+does\s+your|compare|summarize|look\s+up|suppose\s+|predict\s+|analyze\s+)\b", low):
         return None
     if any(k in low for k in ("emergent mechanics", "prerogative", "untrained constituent", "reinvent the wheel")) and "python" not in low and "script" not in low:
         return None
     if re.search(r"\b(?:rust|typescript|javascript|golang|powershell|bash|sql|html|glsl|webgl)\b", low) and "python" not in low:
         return None
+
+    # 0. Typo-tolerant & conversational natural-English codiblem router (50-way invariance)
+    try:
+        from .codiblem_semantic_router import resolve_conversational_codiblem_turn
+        cod_hit = resolve_conversational_codiblem_turn(raw)
+        if cod_hit is not None and cod_hit.get("code"):
+            return str(cod_hit["answer"]), str(cod_hit["code"])
+    except Exception:
+        pass
 
     from .compositional_domain_coder import (
         ensure_coding_brain_8095_running,
@@ -862,6 +871,23 @@ def resolve_fast_wizard_turn(
     if sci_hit is not None:
         sci_hit["answer"] = _format_answer_if_requested(sci_hit["answer"], low)
         return sci_hit
+
+    # 2b. Human-Natural Conversational Codiblem Router & Multi-Turn Task-Stack Engine
+    try:
+        from .codiblem_semantic_router import resolve_conversational_codiblem_turn
+        sess_id = str((ctx or {}).get("session_id") or "")
+        codiblem_turn = resolve_conversational_codiblem_turn(
+            text,
+            session_id=sess_id,
+            endpoint=endpoint,
+        )
+        if codiblem_turn is not None:
+            codiblem_turn["answer"] = _format_answer_if_requested(codiblem_turn["answer"], low)
+            if sess_id:
+                codiblem_turn.setdefault("session_id", sess_id)
+            return codiblem_turn
+    except Exception as exc:
+        _logger.debug("Conversational codiblem router skipped: %s", exc)
 
     # 3. Rust-Brain-First (`:8095`) + Compositional Polyglot & Domain-to-Code Synthesis
     try:

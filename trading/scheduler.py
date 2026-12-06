@@ -1088,11 +1088,15 @@ class BusScheduler:
         if brain_candidate:
             candidates.append(brain_candidate)
         # Pause if recent data is too sparse
-        if len(state.samples) < 12 and not atf_scout_candidate:
+        if len(state.samples) < 12 and not atf_scout_candidate and not money_button:
             state.last_filter_reason = f"warming_up ({len(state.samples)}/12 samples)"
             return None
         gap_cutoff = state.samples[-1][0] - state.samples[0][0]
-        if gap_cutoff > self.history_limit_sec * 1.5 and len(state.samples) < state.samples.maxlen * 0.5:
+        if (
+            gap_cutoff > self.history_limit_sec * 1.5
+            and len(state.samples) < state.samples.maxlen * 0.5
+            and not money_button
+        ):
             state.last_filter_reason = "sparse_history (gap too large for sample count)"
             return None
         # crude spread/depth checks: skip if implied spread too high or volume too low
@@ -1117,7 +1121,12 @@ class BusScheduler:
         # pairs for days: last_filter_reason was "depth (0.00 < 50.00)"
         # on every tick. Unknown volume defers depth safety to per-trade
         # tranching + fee guards instead of blocking candidate generation.
-        if last_volume > 0.0 and last_volume * last_price < self.depth_floor_usd and not atf_scout_candidate:
+        if (
+            last_volume > 0.0
+            and last_volume * last_price < self.depth_floor_usd
+            and not atf_scout_candidate
+            and not money_button
+        ):
             if self._log_filters:
                 print(f"[bus-scheduler] skip {state.symbol}: depth {last_volume*last_price:.2f} < floor {self.depth_floor_usd:.2f}")
             self._filter_metrics.append(

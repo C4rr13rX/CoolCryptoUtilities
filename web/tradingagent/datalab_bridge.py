@@ -68,7 +68,8 @@ def _job_already_running(job_type: str) -> Optional[int]:
             ["powershell", "-NoProfile", "-Command",
              "Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
              "Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress"],
-            capture_output=True, text=True, timeout=45).stdout or ""
+            capture_output=True, text=True, timeout=45,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout or ""
     except Exception:  # noqa: BLE001
         return None
     if not out.strip():

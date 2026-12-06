@@ -234,6 +234,7 @@ class ProcessFlow:
                     )
 
         # Delegate rolling summary to modular STMemory if available.
+        non_interactive = os.getenv("C0D3R_NON_INTERACTIVE", "").strip().lower() in {"1", "true", "yes"}
         if self._st_mem and hasattr(self._st_mem, "record_turn"):
             has_error = any(not r.success for r in results)
             has_tool_calls = any(r.step_id for r in results)
@@ -242,9 +243,10 @@ class ProcessFlow:
                 output_text,
                 has_error=has_error,
                 has_tool_calls=has_tool_calls,
+                update_summary_model=not non_interactive,
             )
             self._summary_bundle = self._st_mem.summary_bundle
-        else:
+        elif not non_interactive:
             self._update_rolling_summary(user_input, output_text)
 
     def _on_session_exit(self) -> None:

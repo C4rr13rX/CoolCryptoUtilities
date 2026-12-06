@@ -70,6 +70,8 @@ urlpatterns = [
          name="profit-logic-audit"),
     path("api/live-gate-map/", views.LiveGateMapView.as_view(),
          name="live-gate-map"),
+    path("api/hybrid/storage-settings/", views.HybridStorageSettingsView.as_view(),
+         name="hybrid-storage-settings"),
     path("api/profit-logic", views.ProfitLogicAuditView.as_view()),
     path("api/codegraph/", views.CodeGraphDataView.as_view(), name="codegraph-data"),
     path("api/codegraph", views.CodeGraphDataView.as_view()),

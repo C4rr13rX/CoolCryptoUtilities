@@ -21,3 +21,9 @@ def test_fresh_heartbeat_requires_running_and_recent(tmp_path, monkeypatch):
     path = tmp_path / "production_manager_heartbeat.json"
     path.write_text('{"timestamp": 0, "status": "running"}', encoding="utf-8")
     assert not start_ghost_stack.fresh_production_heartbeat()
+
+
+def test_safe_environment_defaults_waitress_threads_to_24(monkeypatch):
+    monkeypatch.delenv("WAITRESS_THREADS", raising=False)
+    env = start_ghost_stack.safe_environment()
+    assert env["WAITRESS_THREADS"] == "24"

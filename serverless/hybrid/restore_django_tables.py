@@ -117,29 +117,39 @@ def ensure_schema() -> None:
                     print(f"    added {table}.{field.column}")
 
 
-def restore_table(storage: SmartStorage, table: str, dry: bool) -> tuple[int, str]:
+def restore_table(storage: SmartStorage, table: str, dry: bool,
+                  *, connection=None, model=None) -> tuple[int, str]:
     import json
+    import sqlite3
 
-    from django.apps import apps
-    from django.db import connection
-
-    model = None
-    for candidate in apps.get_models():
-        if candidate._meta.db_table == table:
-            model = candidate
-            break
+    if model is None:
+        from django.apps import apps
+        for candidate in apps.get_models():
+            if candidate._meta.db_table == table:
+                model = candidate
+                break
     if model is None:
         return 0, "no model maps to this table"
 
     rows = storage.list_table(table)
     if not rows:
-        return 0, "no rows in S3"
+        return 0, "no rows in cloud store"
     if dry:
         return len(rows), "would restore"
 
     columns = {f.column for f in model._meta.fields}
 
-    with connection.cursor() as cur:
+    if connection is None:
+        from django.db import connection as django_conn
+        db_conn = django_conn
+    else:
+        db_conn = connection
+
+    # Standard SQLite cursor uses '?', Django DB wrapper translates '%s'
+    param_marker = "?" if isinstance(db_conn, sqlite3.Connection) else "%s"
+
+    cur = db_conn.cursor()
+    try:
         cur.execute(f'SELECT COUNT(*) FROM "{table}"')
         before = cur.fetchone()[0]
 
@@ -160,7 +170,7 @@ def restore_table(storage: SmartStorage, table: str, dry: bool) -> tuple[int, st
                 continue
 
             cols = ", ".join(f'"{c}"' for c in payload)
-            marks = ", ".join(["%s"] * len(payload))
+            marks = ", ".join([param_marker] * len(payload))
             try:
                 # INSERT OR REPLACE keeps this idempotent -- re-running
                 # refreshes rows rather than failing on the primary key.
@@ -177,6 +187,8 @@ def restore_table(storage: SmartStorage, table: str, dry: bool) -> tuple[int, st
 
         cur.execute(f'SELECT COUNT(*) FROM "{table}"')
         after = cur.fetchone()[0]
+    finally:
+        cur.close()
 
     note = f"{before} -> {after} rows"
     if skipped:
@@ -192,11 +204,12 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
+    provider = os.getenv("HYBRID_STORAGE_PROVIDER", "s3").strip().lower()
     print("=" * 62)
-    print(f"  Rehydrate Django tables from S3 "
+    print(f"  Rehydrate Django tables from {provider.upper()} "
           f"({'DRY RUN' if args.dry_run else 'WRITE'})")
     print("=" * 62)
-    print(f"  source: s3://{args.bucket}\n")
+    print(f"  source: {provider}://{args.bucket}\n")
 
     setup_django()
     if not args.dry_run:

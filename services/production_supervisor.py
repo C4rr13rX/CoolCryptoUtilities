@@ -251,6 +251,7 @@ class ProductionSupervisor:
                     start_new_session=True,
                     text=True,
                     env=env,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
             log_message("production", f"launched main.py pid={proc.pid}", severity="info")
             return True

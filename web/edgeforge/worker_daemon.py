@@ -92,10 +92,10 @@ def ensure_external_worker_running() -> Dict[str, Any]:
 
     creation = 0
     if os.name == "nt":
-        DETACHED_PROCESS = 0x00000008
+        CREATE_NO_WINDOW = 0x08000000
         CREATE_NEW_PROCESS_GROUP = 0x00000200
         BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
-        creation = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | BELOW_NORMAL_PRIORITY_CLASS
+        creation = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | BELOW_NORMAL_PRIORITY_CLASS
 
     with LOG_FILE.open("ab") as logf:
         proc = subprocess.Popen(

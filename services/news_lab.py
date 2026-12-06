@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import time
@@ -34,6 +35,8 @@ SOURCE_RE = re.compile(r"Source:\s*([A-Za-z0-9\.\-]+)", re.I)
 TOKEN_OVERRIDES: Dict[str, Sequence[str]] = {
     "WETH": ["ETH"],
     "WBTC": ["BTC"],
+    "CBBTC": ["BTC", "CBBTC"],
+    "CBETH": ["ETH", "CBETH"],
     "WBNB": ["BNB"],
     "WAVAX": ["AVAX"],
     "WMATIC": ["MATIC"],
@@ -130,7 +133,9 @@ BASE_CONTEXT_TOKENS: Dict[str, Sequence[str]] = {
     "XLM": ["stellar", "xlm price", "stellar lumens"],
     "ICP": ["internet computer", "icp price", "dfinity"],
     "RUNE": ["thorchain", "rune price", "thorchain swap"],
-    "AERO": ["aerodrome", "aero price", "aerodrome base"],
+    "AERO": ["aerodrome", "aero price", "aerodrome base", "aerodrome finance", "aero dex"],
+    "CBBTC": ["cbbtc", "coinbase wrapped btc", "coinbase btc", "cbbtc base", "cbbtc bitcoin"],
+    "CBETH": ["cbeth", "coinbase wrapped eth", "coinbase staked eth", "cbeth base"],
     "ENA": ["ethena", "ena price", "ethena usde"],
     "W": ["wormhole", "wormhole bridge", "wormhole price"],
     "JTO": ["jito", "jito solana", "jto price", "mev solana"],
@@ -159,7 +164,29 @@ _POSITIVE_LEXICON = {
     "growth",
     "support",
     "boom",
+    "inflow",
+    "inflows",
+    "breakout",
+    "burn",
+    "burned",
+    "accumulate",
+    "accumulation",
+    "oversubscribed",
+    "halving",
+    "whitelist",
+    "mainnet",
+    "airdrop",
+    "staking",
+    "deflationary",
+    "institutional",
+    "treasury",
+    "approval",
+    "approved",
+    "outperform",
+    "momentum",
+    "liquidity",
 }
+
 _NEGATIVE_LEXICON = {
     "hack",
     "exploit",
@@ -176,7 +203,76 @@ _NEGATIVE_LEXICON = {
     "ban",
     "fraud",
     "scam",
+    "rugpull",
+    "depeg",
+    "liquidation",
+    "insolvency",
+    "insolvent",
+    "subpoena",
+    "charges",
+    "delisting",
+    "delist",
+    "drain",
+    "drained",
+    "slashing",
+    "dump",
+    "dumping",
+    "unbacked",
+    "outage",
+    "freeze",
+    "frozen",
+    "vulnerability",
+    "attack",
+    "exploited",
 }
+
+_CRYPTO_BULLISH_PHRASES = (
+    "etf approval",
+    "etf net inflow",
+    "etf inflows",
+    "all time high",
+    "all-time high",
+    "short squeeze",
+    "layer 2 mainnet",
+    "base tvl surge",
+    "tvl all-time high",
+    "institutional inflow",
+    "strategic partnership",
+    "burn mechanism",
+    "token buyback",
+    "staking rewards",
+    "treasury allocation",
+    "reserve audit clean",
+    "network upgrade live",
+    "airdrop claim open",
+    "vitalik proposal",
+    "protocol revenue record",
+)
+
+_CRYPTO_BEARISH_PHRASES = (
+    "sec charges",
+    "sec lawsuit",
+    "wells notice",
+    "rug pull",
+    "flash loan attack",
+    "reentrancy attack",
+    "liquidation cascade",
+    "bank run",
+    "bridge exploit",
+    "whale dump",
+    "subpoena issued",
+    "unauthorized drain",
+    "trading halted",
+    "withdrawal freeze",
+    "infinite mint",
+    "private key leaked",
+    "smart contract drained",
+    "ofac sanction",
+    "fbi investigation",
+    "insolvency rumors",
+)
+
+_NEGATION_WORDS = {"not", "no", "never", "denies", "denied", "avoid", "avoids", "without", "disputes"}
 
 
 @dataclass
@@ -412,39 +508,96 @@ def _format_crypto_news(row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _score_sentiment(text: str) -> str:
-    """
-    Lightweight sentiment classifier used when crawling community sources.
-    Prefers TextBlob when available, and falls back to a lexical heuristic so
-    we always emit a label without external services.
-    """
+def score_crypto_sentiment(text: str) -> Tuple[str, float]:
+    """Scores crypto news with valence intensity, crypto-specific lexicon, multi-word phrases,
 
+    and negation window reversal. Returns (label, continuous_score).
+    """
     content = (text or "").strip()
     if not content:
-        return "neutral"
+        return "neutral", 0.0
+
+    lower_text = content.lower()
+    score = 0.0
+
+    # 1. Multi-word phrases (critical crypto signals)
+    # Regulatory enforcement and exploits carry asymmetric downside impact (-3.5)
+    for phrase in _CRYPTO_BEARISH_PHRASES:
+        if phrase in lower_text:
+            score -= 3.5
+    for phrase in _CRYPTO_BULLISH_PHRASES:
+        if phrase in lower_text:
+            score += 2.0
+
+    # 2. TextBlob polarity prior if available
     if TextBlob is not None:
         try:
-            polarity = TextBlob(content).sentiment.polarity  # type: ignore[call-arg]
-            if polarity >= 0.12:
-                return "positive"
-            if polarity <= -0.12:
-                return "negative"
-            return "neutral"
+            tb_pol = float(TextBlob(content).sentiment.polarity)
+            score += tb_pol * 1.5
         except Exception:
             pass
-    tokens = re.findall(r"[A-Za-z]+", content.lower())
-    score = 0
-    for token in tokens:
-        if token in _POSITIVE_LEXICON:
-            score += 1
-        elif token in _NEGATIVE_LEXICON:
-            score -= 1
-    if score > 0:
-        return "positive" if score > 1 else "neutral"
-    if score < 0:
-        return "negative" if score < -1 else "neutral"
-    return "neutral"
 
+    # 3. Token-level valence with negation window
+    tokens = re.findall(r"[A-Za-z0-9]+", lower_text)
+    negated = False
+    negation_window = 0
+
+    for tok in tokens:
+        if tok in _NEGATION_WORDS:
+            negated = True
+            negation_window = 3
+            continue
+
+        weight = 0.0
+        if tok in _POSITIVE_LEXICON:
+            weight = 1.0
+        elif tok in _NEGATIVE_LEXICON:
+            weight = -1.0
+
+        if weight != 0.0:
+            if negated:
+                weight = -weight * 0.75  # Negation inverts with slight damping
+            score += weight
+
+        if negation_window > 0:
+            negation_window -= 1
+            if negation_window == 0:
+                negated = False
+
+    # Bound continuous score to [-1.0, 1.0]
+    valence = math.tanh(score / 3.0)
+
+    if valence >= 0.15:
+        label = "positive"
+    elif valence <= -0.15:
+        label = "negative"
+    else:
+        label = "neutral"
+
+    return label, valence
+
+
+def _score_sentiment(text: str) -> str:
+    """Lightweight sentiment classifier with crypto-specific valence."""
+    label, _ = score_crypto_sentiment(text)
+    return label
+
+def score_news_with_recency_decay(
+    text: str,
+    publish_ts: float,
+    reference_ts: Optional[float] = None,
+    half_life_sec: float = 3600.0,
+) -> Tuple[str, float, float]:
+    """Scores news sentiment with exponential recency decay.
+
+    Returns (label, raw_valence, time_decayed_valence).
+    """
+    label, raw_val = score_crypto_sentiment(text)
+    ref = reference_ts or time.time()
+    dt_sec = max(0.0, ref - float(publish_ts or ref))
+    decay = math.exp(-dt_sec / max(60.0, half_life_sec))
+    decayed_val = raw_val * decay
+    return label, raw_val, decayed_val
 
 def _format_crawler_news(records: List[Dict[str, Any]], seed_tokens: Sequence[str]) -> List[Dict[str, Any]]:
     token_map = _build_token_map(seed_tokens)

@@ -1,0 +1,3 @@
+Crypto Trading Pattern
+
+Ghost trading, find the prediction, manually map the difference, find the pattern, trade on it.

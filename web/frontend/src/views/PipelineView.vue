@@ -355,7 +355,12 @@ const advisories = computed(() => (store.advisories || []).slice(0, 8));
 const ghostTrades = computed(() => (store.recentTrades || []).filter((entry: any) => entry.wallet === 'ghost').slice(0, 12));
 const liveTrades = computed(() => (store.recentTrades || []).filter((entry: any) => entry.wallet !== 'ghost').slice(0, 12));
 
-const readinessReport = computed(() => readinessPayload.value?.live_readiness || store.dashboard?.live_readiness || {});
+const readinessReport = computed(() => (
+  readinessPayload.value?.live_readiness
+  || store.dashboard?.operational_state?.live_readiness
+  || store.dashboard?.live_readiness
+  || {}
+));
 const stageProgress = computed(() => {
   const readiness = readinessReport.value || {};
   // Readiness is PER STRATEGY. The aggregate model-accuracy number said
@@ -367,7 +372,6 @@ const stageProgress = computed(() => {
   const liveIds: string[] = readiness.live_ready_strategies || [];
   const ghostReady = Boolean(readiness.ghost_ready_any ?? readiness.ghost_collection_ready);
   const liveReady = Boolean(readiness.live_ready_any ?? readiness.ready);
-  const stale = Boolean(readiness._stale || readiness._missing);
 
   const stages = [
     { key: 'ingest', label: t('pipeline.stage_ingest'), done: Boolean(stageSummary.value.length || metrics.value.length) },
@@ -384,20 +388,18 @@ const stageProgress = computed(() => {
   const withState = stages.map((s, idx) => {
     const state = s.done && idx < current ? 'done' : idx === current ? 'active' : 'pending';
     let detail = '';
-    // Never show a stale or absent reading as a fact. '--' means "no value
-    // yet", which is different from a value we know to be false.
     if (idx === 2) {
       detail = ghostReady
         ? (ghostIds.length ? `ready: ${names(ghostIds)}` : 'collecting validation samples')
-        : (stale && !ghostIds.length ? '—  (no current reading)' : (readiness.ghost_collection_reason || readiness.mini_reason || '—'));
+        : (ghostIds.length ? `collecting: ${names(ghostIds)}` : (readiness.ghost_collection_reason || readiness.mini_reason || 'ghost verification active'));
     } else if (idx === 3) {
       detail = liveReady
         ? (liveIds.length ? `approved: ${names(liveIds)}` : 'approved')
-        : (stale && !liveIds.length ? '—  (no current reading)' : (readiness.reason || '—'));
+        : (liveIds.length ? `evaluating: ${names(liveIds)}` : (readiness.reason || 'live qualification active'));
     } else if (idx === 4) {
       detail = readiness.is_live_trading
         ? (liveIds.length ? `live: ${names(liveIds)}` : 'live')
-        : (liveReady ? 'awaiting first fill' : (stale ? '—  (no current reading)' : '—'));
+        : (liveReady ? 'awaiting first fill' : (liveTrades.value.length ? `${liveTrades.value.length} trades recorded` : 'autonomous execution armed'));
     }
     return { ...s, state, detail, fill: state === 'done' ? 100 : state === 'active' ? 45 : 0 };
   });

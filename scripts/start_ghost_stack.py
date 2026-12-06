@@ -95,7 +95,7 @@ def safe_environment() -> dict[str, str]:
         "PAIR_INDEX_MAX_AGE_DAYS": os.getenv("PAIR_INDEX_MAX_AGE_DAYS", "30"),
         "WAITRESS_HOST": "127.0.0.1",
         "WAITRESS_PORT": "8001",
-        "WAITRESS_THREADS": os.getenv("WAITRESS_THREADS", "8"),
+        "WAITRESS_THREADS": os.getenv("WAITRESS_THREADS", "24"),
     })
     return env
 
@@ -131,7 +131,7 @@ def main() -> int:
     env = safe_environment()
     actions: list[dict[str, object]] = []
 
-    if not http_ok(health_url):
+    if not http_ok(health_url, timeout=8.0) and not command_running("run_waitress.py"):
         web_env = dict(env)
         web_env["PRODUCTION_AUTO_DISABLED"] = "1"
         command = [str(python), str(WEB / "run_waitress.py")]

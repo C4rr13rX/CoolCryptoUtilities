@@ -44,8 +44,12 @@ from trading.genome.shapes import (
 from trading.genome.stagnation import (
     DEFAULT_PATIENCE,
     StagnationMonitor,
+    escape_stale_proportions,
     inject_immigrants,
     widen_space,
+)
+from trading.genome.variance_engine import (
+    calculate_tight_profit_score,
 )
 
 # --------------------------------------------------------------------------
@@ -106,6 +110,7 @@ class Genome:
     oos_trades: int = 0
     train_accuracy: float = 0.0
     generation: int = 0
+    tight_diagnostics: Dict[str, float] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
@@ -157,12 +162,32 @@ def crossover(a: Genome, b: Genome, rng: random.Random) -> Genome:
 
 
 def _sentiment_at(sentiment_series: Sequence[Tuple[float, float]], ts: float, lookback_h: float) -> float:
-    """Mean sentiment in the lookback window ending at ts. 0.0 when silent."""
+    """Time-decay exponential kernel sentiment in the lookback window ending at ts.
+
+    Applies half-life weighting (t_half = min(4.0, lookback_h / 2.0) hours) so fresh,
+    breaking news carries far higher weight than stale news, increasing signal accuracy.
+    0.0 when silent.
+    """
     if not sentiment_series:
         return 0.0
     lo = ts - lookback_h * 3600.0
-    vals = [s for t, s in sentiment_series if lo <= t <= ts]
-    return float(np.mean(vals)) if vals else 0.0
+    items = [(t, s) for t, s in sentiment_series if lo <= t <= ts]
+    if not items:
+        return 0.0
+
+    # Exponential time-decay kernel
+    half_life_sec = min(4.0, max(0.5, lookback_h / 2.0)) * 3600.0
+    decay_constant = math.log(2.0) / half_life_sec
+
+    weighted_sum = 0.0
+    weight_total = 0.0
+    for t_item, score in items:
+        dt = max(0.0, ts - t_item)
+        w = math.exp(-decay_constant * dt)
+        weighted_sum += score * w
+        weight_total += w
+
+    return float(weighted_sum / weight_total) if weight_total > 1e-9 else 0.0
 
 
 def evaluate(
@@ -173,6 +198,8 @@ def evaluate(
     sentiment: Optional[Dict[str, Sequence[Tuple[float, float]]]] = None,
     brain_predict: Optional[Callable[[str, float, float], Tuple[Optional[str], float]]] = None,
     min_oos_trades: int = 25,
+    tight_profit: bool = True,
+    roundtrip_cost: float = 0.0035,
 ) -> Genome:
     """Score a genome on data withheld from everything that shaped it.
 
@@ -281,9 +308,25 @@ def evaluate(
     # sample-size discount so a lucky handful of trades cannot win the search.
     if genome.oos_edge <= 0.0 or expectancy <= 0.0:
         genome.fitness = 0.0
+        return genome
+
+    confidence = math.sqrt(min(1.0, total / 200.0))
+    base_fitness = genome.oos_edge * expectancy * 1000.0 * confidence
+
+    if tight_profit:
+        tight_score, tight_diag = calculate_tight_profit_score(
+            oos_trades=total,
+            returns=returns,
+            target_margin=target,
+            stop_margin=stop,
+            oos_edge=genome.oos_edge,
+            roundtrip_cost=roundtrip_cost,
+            min_trades=min_oos_trades,
+        )
+        genome.tight_diagnostics = tight_diag
+        genome.fitness = tight_score if tight_score > 0.0 else base_fitness * 0.1
     else:
-        confidence = math.sqrt(min(1.0, total / 200.0))
-        genome.fitness = genome.oos_edge * expectancy * 1000.0 * confidence
+        genome.fitness = base_fitness
     return genome
 
 
@@ -301,6 +344,7 @@ def evolve(
     should_stop: Optional[Callable[[], bool]] = None,
     stagnation_patience: int = DEFAULT_PATIENCE,
     on_stagnation: Optional[Callable[[Dict[str, Any]], None]] = None,
+    tight_profit: bool = True,
 ) -> List[Genome]:
     """Run the search. ``on_generation`` streams progress to a UI/service;
     ``should_stop`` lets a running search be cancelled or reconfigured live.
@@ -335,6 +379,7 @@ def evolve(
                 evaluate(
                     genome, bars_by_symbol,
                     sentiment=sentiment, brain_predict=brain_predict,
+                    tight_profit=tight_profit,
                 )
         pop.sort(key=lambda x: x.fitness, reverse=True)
         if pop and (best_ever is None or pop[0].fitness > best_ever.fitness):
@@ -343,7 +388,7 @@ def evolve(
             on_generation(gen, list(pop))
 
         if monitor is not None:
-            verdict = monitor.observe(gen, pop)
+            verdict = monitor.observe(gen, pop, gene_space=space)
             action = verdict["action"]
             if action != "continue":
                 if on_stagnation:
@@ -353,9 +398,22 @@ def evolve(
                         # A reporting callback must never be able to kill a
                         # search that is already in trouble.
                         pass
-                if action == "immigrate":
+                if action == "variance_escape":
+                    escape_stale_proportions(
+                        pop,
+                        verdict.get("stale_dimensions", []),
+                        space,
+                        rng,
+                        archive=monitor.discovery_archive,
+                        keep_elite=max(1, elite),
+                    )
+                elif action == "immigrate":
+                    def _make_virgin_genome():
+                        genes = monitor.discovery_archive.unvisited_target_vector(space, rng)
+                        return Genome(genes=genes, genome_id="%012x" % rng.getrandbits(48))
+
                     inject_immigrants(
-                        pop, rng, lambda: random_genome(rng, space),
+                        pop, rng, _make_virgin_genome,
                         keep_elite=max(1, elite))
                 elif action == "widen":
                     space = widen_space(space)
@@ -368,11 +426,19 @@ def evolve(
                     if best_ever is not None:
                         pop.append(best_ever)
                     continue
+
+        # Novelty / crowding fitness sharing for parent selection to prevent crowding stale proportions
+        if monitor is not None and len(pop) > 2:
+            shared_fits = monitor.novelty_sharing.apply(pop, space)
+            shared_pop = [g for g, _ in sorted(shared_fits, key=lambda pair: pair[1], reverse=True)]
+        else:
+            shared_pop = pop
+
         survivors = pop[:max(1, elite)]
         children: List[Genome] = list(survivors)
         while len(children) < population:
             a = rng.choice(survivors)
-            b = rng.choice(pop[: max(2, population // 2)])
+            b = rng.choice(shared_pop[: max(2, len(shared_pop) // 2)])
             child = crossover(a, b, rng) if rng.random() < 0.6 else Genome(
                 genes=dict(a.genes), genome_id="%012x" % rng.getrandbits(48),
                 generation=a.generation + 1,
@@ -382,7 +448,7 @@ def evolve(
 
     for genome in pop:
         if genome.oos_trades == 0:
-            evaluate(genome, bars_by_symbol, sentiment=sentiment, brain_predict=brain_predict)
+            evaluate(genome, bars_by_symbol, sentiment=sentiment, brain_predict=brain_predict, tight_profit=tight_profit)
     # The best genome ever seen may predate a restart or have been bred out
     # by an immigration wave, and returning a final population that does not
     # contain it would make a longer search report a WORSE champion than a

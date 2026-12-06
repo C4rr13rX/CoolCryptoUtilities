@@ -215,6 +215,7 @@ class GuardianSupervisor:
                         env=env,
                         start_new_session=True,
                         text=True,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     )
                     self._process = proc
                     with self._status_lock:

@@ -150,9 +150,16 @@ def extract_modeling_subject_and_features(prompt: str) -> Tuple[str, str, List[s
                 requested_features.append(re.sub(r"\s+", "_", tok)[:28])
         core = raw[: with_m.start()].strip()
 
-    # Strip language phrases & imperative scaffolding to isolate the domain entity/concept
-    s = core
-    s = re.sub(r"^(?:please\s+|can\s+you\s+|could\s+you\s+)+", "", s, flags=re.I)
+    # Strip conversational greetings / multi-sentence preamble before extracting domain entity
+    if "." in s and len(s) > 90:
+        s = s.split(".")[-1].strip() or s
+    s = re.sub(
+        r"^(?:hey|hi|hello|yo|sup|alright|morning|ok|okay)\s+(?:wizard|there)?[,!—–\-\s]*(?:quick\s+(?:favor|context)\s*[,:—–\-]*\s*)?",
+        "",
+        s,
+        flags=re.I,
+    )
+    s = re.sub(r"^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|let'?s\s+|hook\s+me\s+up\s+with\s+|whip\s+up\s+|throw\s+together\s+|put\s+together\s+)+", "", s, flags=re.I)
     s = re.sub(
         r"^(?:create|write|build|implement|design|develop|generate|make|code|program|model|simulate|construct|scaffold)\s+",
         "",
@@ -583,16 +590,10 @@ def discover_entity_mechanics_open_licensed(
             uses = list(dict.fromkeys(wd_uses + uses))
             source_url = f"https://www.wikidata.org/wiki/{qid}"
             license_tag = (
-                "Public Domain (Gutenberg #29765/#22) + CC0 1.0 (Wikidata) + CC BY-SA 4.0 (Wikipedia)"
+                "Public Domain (Gutenberg #29765/#22) + CC0-1.0 (Wikidata)"
                 if gutenberg_hit is not None
-                else "CC0 1.0 (Wikidata) + CC BY-SA 4.0 (Wikipedia)"
+                else "CC0-1.0 (Wikidata)"
             )
-
-            enwiki_title = (((ent.get("sitelinks") or {}).get("enwiki") or {}).get("title")) or canonical_label
-            enc_title = urllib.parse.quote(str(enwiki_title).replace(" ", "_"))
-            w_sum = _http_get_json(f"https://en.wikipedia.org/api/rest_v1/page/summary/{enc_title}")
-            if w_sum and w_sum.get("extract"):
-                wiki_extract = str(w_sum["extract"]).strip()
 
     # Infer composable physical / behavioral traits from Gutenberg + Ontology evidence!
     g_domain = str((gutenberg_hit or {}).get("domain") or "").lower()
@@ -1132,14 +1133,17 @@ def _build_polyglot_compositional_model(
 
 
 def run_sandboxed_python_verification(code: str, timeout: float = 20.0) -> Tuple[bool, str]:
-    """Execute synthesized Python code in an isolated `-I` subprocess and return `(ok, stdout)`."""
+    """Execute synthesized Python code in an isolated `-I -X utf8` subprocess and return `(ok, stdout)`."""
     try:
         ast.parse(code)
         proc = subprocess.run(
-            [sys.executable, "-I", "-c", code],
+            [sys.executable, "-I", "-X", "utf8", "-c", code],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         out = ((proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")).strip()
         return (proc.returncode == 0), out[:1200]

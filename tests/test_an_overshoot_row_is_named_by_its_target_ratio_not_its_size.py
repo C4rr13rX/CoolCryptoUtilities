@@ -246,3 +246,86 @@ def test_recover_entry_metadata_uses_status_ts_index_without_symbol_scan(tmp_pat
     con.close()
     assert meta["target_price"] == pytest.approx(2015.0)
     assert meta["strategy_id"] == "money_button"
+
+
+def test_apply_corrections_reconciles_two_column_kv_store_and_skips_non_limit_metadata_scans(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Production kv_store has schema (key, value) with no updated_at column, and time_take_profit
+    exits must not trigger 14-day trading_ops metadata scans."""
+    import scripts.annul_overshoot_take_profits as mod
+
+    db_path = _make_db(tmp_path)
+    con = sqlite3.connect(str(db_path))
+    con.execute("CREATE TABLE kv_store (key TEXT PRIMARY KEY, value TEXT)")
+    con.execute(
+        "INSERT INTO kv_store (key, value) VALUES ('state', ?)",
+        (
+            json.dumps(
+                {
+                    "ghost_trading": {
+                        "total_trades": 99,
+                        "wins": 99,
+                        "total_profit": 99.0,
+                        "realized_profit": 99.0,
+                        "stable_bank": 12.0,
+                        "active_exposure": {},
+                        "sim_quote_balances": {"base:USDC": 124.0},
+                    }
+                }
+            ),
+        ),
+    )
+    con.commit()
+    con.close()
+
+    _insert_round_trip(
+        db_path,
+        hash_id="lim001",
+        symbol="AERO-USDC",
+        strategy_id="atf_static",
+        entry_price=1.00,
+        target_price=1.05,
+        exit_price=1.25,
+        quantity=2.0,
+        fee_cost=0.01,
+        reason="take_profit_limit",
+    )
+    _insert_round_trip(
+        db_path,
+        hash_id="tim002",
+        symbol="AAVE-USDC",
+        strategy_id="atf_static",
+        entry_price=100.0,
+        target_price=None,
+        exit_price=103.5,
+        quantity=1.0,
+        fee_cost=0.01,
+        reason="time_take_profit:3.50",
+    )
+
+    real_recover = mod.recover_entry_metadata
+    scanned_symbols: list[str] = []
+
+    def _counting_recover(conn, *, symbol: str, trade_id, outcome_ts: float):
+        scanned_symbols.append(symbol)
+        return real_recover(conn, symbol=symbol, trade_id=trade_id, outcome_ts=outcome_ts)
+
+    monkeypatch.setattr(mod, "recover_entry_metadata", _counting_recover)
+    res = apply_corrections(db_path, action="reprice", fee_rate=DEFAULT_FEE_RATE, backup=False)
+    assert res["modified"] == 1
+    assert scanned_symbols == ["AERO-USDC"]
+
+    con = sqlite3.connect(str(db_path))
+    kv_state = json.loads(con.execute("SELECT value FROM kv_store WHERE key = 'state'").fetchone()[0])
+    expected_sum = con.execute(
+        "SELECT SUM(net_profit) FROM trade_outcomes WHERE wallet = 'ghost' AND status = 'closed'"
+    ).fetchone()[0]
+    con.close()
+
+    gt = kv_state["ghost_trading"]
+    assert gt["total_trades"] == 2
+    assert gt["total_profit"] == pytest.approx(expected_sum)
+    assert gt["realized_profit"] == pytest.approx(expected_sum)
+    assert gt["sim_quote_balances"]["base:USDC"] == pytest.approx(25.0 + expected_sum)
+

@@ -263,14 +263,18 @@ def scan_overshoot_rows(
         except (TypeError, ValueError):
             explicit_target = None
 
-        meta = recover_entry_metadata(
-            conn,
-            symbol=str(row["symbol"] or ""),
-            trade_id=row["trade_id"],
-            outcome_ts=float(row["ts"] or 0.0),
-        )
-        target_price = explicit_target if explicit_target is not None else meta["target_price"]
-        owner = str(det.get("strategy_id") or meta["strategy_id"] or "") or None
+        if base_reason in LIMIT_TAKE_PROFIT_REASONS:
+            meta = recover_entry_metadata(
+                conn,
+                symbol=str(row["symbol"] or ""),
+                trade_id=row["trade_id"],
+                outcome_ts=float(row["ts"] or 0.0),
+            )
+            target_price = explicit_target if explicit_target is not None else meta["target_price"]
+            owner = str(det.get("strategy_id") or meta["strategy_id"] or "") or None
+        else:
+            target_price = explicit_target
+            owner = str(det.get("strategy_id") or "") or None
 
         verdict = judge_overshoot_row(
             entry_price=float(row["entry_price"] or 0.0),
@@ -330,12 +334,21 @@ def apply_corrections(
 
         stamp = time.strftime("%Y%m%d-%H%M%S")
         if backup:
-            bck_db_path = db_path.with_name(f"{db_path.name}.bak-overshoot-{stamp}")
-            bck_conn = sqlite3.connect(str(bck_db_path))
+            # Back up the modified table rows + kv_store['state'] cleanly as JSON rather than
+            # cloning the entire 26+ GiB trading_cache.db onto a near-full volume.
+            bck_json_path = db_path.with_name(f"trade_outcomes.bak-overshoot-{stamp}.json")
+            all_outcomes = [dict(r) for r in conn.execute("SELECT * FROM trade_outcomes ORDER BY ts")]
+            kv_backup = None
             try:
-                conn.backup(bck_conn)
-            finally:
-                bck_conn.close()
+                kv_r = conn.execute("SELECT value FROM kv_store WHERE key = 'state'").fetchone()
+                if kv_r and kv_r[0]:
+                    kv_backup = kv_r[0]
+            except sqlite3.OperationalError:
+                pass
+            bck_json_path.write_text(
+                json.dumps({"ts": time.time(), "trade_outcomes": all_outcomes, "kv_state": kv_backup}, indent=2),
+                encoding="utf-8",
+            )
             if ledger_path and ledger_path.exists():
                 shutil.copy2(ledger_path, ledger_path.with_name(f"{ledger_path.name}.bak-overshoot-{stamp}"))
 
@@ -428,8 +441,8 @@ def apply_corrections(
                             )
                             sqb["base:USDC"] = round(25.0 + float(closed_sum[2] or 0.0) - open_exp, 8)
                         conn.execute(
-                            "UPDATE kv_store SET value = ?, updated_at = ? WHERE key = 'state'",
-                            (json.dumps(state_obj), now_ts),
+                            "UPDATE kv_store SET value = ? WHERE key = 'state'",
+                            (json.dumps(state_obj),),
                         )
         except sqlite3.OperationalError:
             pass
@@ -475,7 +488,9 @@ def main() -> int:
     args = ap.parse_args()
 
     db_path = Path(args.db)
-    conn = sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)
+    conn = sqlite3.connect(str(db_path), timeout=5.0)
+    conn.execute("PRAGMA busy_timeout = 5000")
+    conn.execute("PRAGMA query_only = ON")
     try:
         rows = scan_overshoot_rows(
             conn,

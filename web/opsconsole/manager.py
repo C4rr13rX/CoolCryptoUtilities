@@ -139,6 +139,7 @@ class ConsoleProcessManager:
                     bufsize=1,
                     start_new_session=True,
                     env=env,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
             except Exception as exc:
                 return {"status": "error", "message": str(exc)}

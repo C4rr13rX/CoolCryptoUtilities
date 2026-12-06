@@ -136,16 +136,22 @@ class SessionManager:
             )
 
         if backend in _WIZARD:
+            import os
             from tools.wizard_session import WizardSession
-            # For C0d3rV2 engineering & code repairs: prefer the dedicated 72.2M terminal
-            # Senior Software Engineer brain on port 18096 if running, falling back to 8090.
-            effective_ep = wizard_endpoint
+            # Honor explicit env/caller endpoint first; otherwise prefer 18096 if responsive.
+            effective_ep = (
+                wizard_endpoint
+                or os.getenv("WIZARD_BRAIN_CHAT_URL")
+                or os.getenv("WIZARD_BRAIN_URL")
+                or os.getenv("WIZARD_NODE_URL")
+            )
             if not effective_ep:
                 senior_probe = WizardSession.probe("http://127.0.0.1:18096")
                 if senior_probe.get("online"):
                     effective_ep = "http://127.0.0.1:18096"
+            strict_wizard = os.getenv("WIZARD_STRICT_NO_FALLBACK", "").strip().lower() in {"1", "true", "yes"}
             probe = WizardSession.probe(effective_ep)
-            if probe["online"]:
+            if probe["online"] or (strict_wizard and effective_ep):
                 return WizardSession(
                     session_name="c0d3rv2",
                     endpoint=effective_ep,

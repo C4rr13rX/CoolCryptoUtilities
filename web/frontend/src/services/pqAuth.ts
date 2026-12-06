@@ -43,6 +43,8 @@ export interface LoginResult {
 }
 
 const TOKEN_KEY = 'ccu.auth.token';
+const hybridApiBase = (import.meta.env.VITE_HYBRID_API_BASE || '').replace(/\/$/, '');
+const AUTH_API_BASE = hybridApiBase ? `${hybridApiBase}/auth` : '/api/auth';
 
 /* ---------------------------------------------------------------- base64 */
 function b64encode(raw: Uint8Array): string {
@@ -95,7 +97,7 @@ export function sealPassword(
 
 /* ------------------------------------------------------------------ flows */
 export class PqAuthClient {
-  constructor(private readonly base: string = '/api/auth') {}
+  constructor(private readonly base: string = AUTH_API_BASE) {}
 
   private async post<T>(path: string, body?: unknown, token?: string): Promise<T> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };

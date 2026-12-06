@@ -1,5 +1,5 @@
 """
-Shared market-data store: Parquet partitions in S3, searched locally.
+Shared market-data store: Parquet partitions in cloud object storage, searched locally.
 
 Market data is *shared* -- one copy serves every account, because the price of
 WETH at a given second is not per-user. That is why it lives under its own
@@ -28,16 +28,19 @@ client can decide what to fetch without a LIST call.
 
 The one exception: ``organism_snapshots``
 ------------------------------------------
-54k rows averaging ~430 KB of JSON each -- 22.3 GB raw, ~3 GB compressed. Its
-payloads are opaque blobs, so columnar storage buys nothing. It is stored as
-individually gzipped objects plus a lightweight timestamp index. The browser
-mirrors only the index (~54k rows, a few MB) and fetches a payload on demand.
-Mirroring the bodies would blow past every browser's IndexedDB quota.
+The migrated snapshot contains 506,046 payloads and occupies 11.9 GiB as
+gzipped objects (measured during transfer). Payloads are opaque, so columnar
+storage buys little. Each payload is an individually gzipped object plus a
+lightweight timestamp index. The browser mirrors only the index and fetches
+each body on demand; mirroring all bodies would exceed browser storage quotas.
+The live application still reads local SQLite until the GCS route and cache
+policy are connected and validated.
 """
 
 from __future__ import annotations
 
 import gzip
+import hashlib
 import io
 import json
 import logging
@@ -66,6 +69,17 @@ PARTITIONED_TABLES: dict[str, str] = {
 BLOB_TABLES: dict[str, str] = {
     "organism_snapshots": "ts",
 }
+
+
+def _is_missing_object(exc: Exception) -> bool:
+    if getattr(exc, "code", None) == 404:
+        return True
+    response = getattr(exc, "response", None)
+    if isinstance(response, dict):
+        return response.get("Error", {}).get("Code") in {
+            "NoSuchKey", "404", "NotFound",
+        }
+    return type(exc).__name__ in {"NotFound", "NoSuchKey"}
 
 
 @dataclass
@@ -109,6 +123,14 @@ class MarketStore:
 
     def blob_key(self, table: str, ident: Any) -> str:
         return f"{MARKET_PREFIX}/{table}/blobs/{ident}.json.gz"
+
+    def immutable_blob_key(self, table: str, digest: str) -> str:
+        """Return a payload-addressed key; its content must never be overwritten."""
+        if not isinstance(digest, str) or len(digest) != 64 or any(
+            ch not in "0123456789abcdef" for ch in digest
+        ):
+            raise ValueError("blob digest must be a lowercase SHA-256 hex string")
+        return f"{MARKET_PREFIX}/{table}/blobs/sha256/{digest}.json.gz"
 
     def blob_index_key(self, table: str) -> str:
         return f"{MARKET_PREFIX}/{table}/_index.parquet"
@@ -203,10 +225,81 @@ class MarketStore:
         self.storage.stats.bytes_up += len(body)
         return len(body)
 
-    def read_blob(self, table: str, ident: Any) -> Any | None:
+    def write_blob_immutable(self, table: str, payload: str | bytes) -> tuple[int, str]:
+        """Create a content-addressed gzip object once, never replacing its bytes.
+
+        Returns ``(compressed_bytes, sha256_of_uncompressed_payload)``. If the
+        object already exists, its decompressed content is verified before it
+        is reused. Concurrent identical writers therefore converge; different
+        payloads necessarily use different immutable keys.
+        """
+        data = payload.encode("utf-8") if isinstance(payload, str) else payload
+        digest = hashlib.sha256(data).hexdigest()
+        key = self.immutable_blob_key(table, digest)
+        body = gzip.compress(data, compresslevel=6, mtime=0)
+        try:
+            kwargs = {
+                "Bucket": self.storage.bucket, "Key": key, "Body": body,
+                "ContentType": "application/json", "ContentEncoding": "gzip",
+            }
+            if getattr(self.storage.client, "is_gcs", False):
+                kwargs["IfGenerationMatch"] = 0
+            else:
+                kwargs["IfNoneMatch"] = "*"
+            self.storage.client.put_object(**kwargs)
+            self.storage.stats.s3_puts += 1
+            self.storage.stats.bytes_up += len(body)
+        except Exception as exc:  # noqa: BLE001
+            if getattr(exc, "code", None) != 412:
+                raise
+            # A pre-existing object under this digest must contain exactly the
+            # addressed bytes; a mismatch indicates corruption or a bad adapter.
+            response = self.storage.client.get_object(
+                Bucket=self.storage.bucket, Key=key
+            )
+            existing = response["Body"].read()
+            raw = gzip.decompress(existing) if existing[:2] == b"\x1f\x8b" else existing
+            if hashlib.sha256(raw).hexdigest() != digest or raw != data:
+                raise RuntimeError("content-addressed snapshot blob failed digest verification") from exc
+            self.storage.stats.s3_gets += 1
+            return len(existing), digest
+        return len(body), digest
+
+    def write_blob_if_absent(self, table: str, ident: Any,
+                             payload: str | bytes) -> tuple[int, bool]:
+        """Create a blob once; useful for resumable append-only sync jobs."""
+        data = payload.encode("utf-8") if isinstance(payload, str) else payload
+        body = gzip.compress(data, 6)
+        try:
+            self.storage.client.put_object(
+                Bucket=self.storage.bucket,
+                Key=self.blob_key(table, ident),
+                Body=body,
+                ContentType="application/json",
+                ContentEncoding="gzip",
+                IfNoneMatch="*",
+            )
+        except Exception as exc:  # noqa: BLE001
+            # GCS maps IfGenerationMatch=0 conflicts to HTTP 412. Inspect the
+            # existing object's metadata without downloading its contents.
+            if getattr(exc, "code", None) != 412:
+                raise
+            client = getattr(self.storage.client, "client", None)
+            if client is None or not getattr(self.storage.client, "is_gcs", False):
+                raise
+            blob = client.bucket(self.storage.bucket).blob(self.blob_key(table, ident))
+            blob.reload()
+            self.storage.stats.s3_gets += 1
+            return int(blob.size or 0), False
+        self.storage.stats.s3_puts += 1
+        self.storage.stats.bytes_up += len(body)
+        return len(body), True
+
+    def read_blob(self, table: str, ident: Any, *, sha256: str | None = None) -> Any | None:
+        key = self.blob_key(table, ident) if sha256 is None else self.immutable_blob_key(table, sha256)
         try:
             resp = self.storage.client.get_object(
-                Bucket=self.storage.bucket, Key=self.blob_key(table, ident)
+                Bucket=self.storage.bucket, Key=key
             )
         except Exception:  # noqa: BLE001
             return None
@@ -216,9 +309,45 @@ class MarketStore:
         # caller that assumed it would get bytes back instead of JSON.
         if raw[:2] == b"\x1f\x8b":
             raw = gzip.decompress(raw)
+        if sha256 is not None and hashlib.sha256(raw).hexdigest() != sha256:
+            raise RuntimeError("content-addressed snapshot blob failed digest verification")
         return json.loads(raw.decode("utf-8"))
 
-    def write_blob_index(self, table: str, entries: list[dict]) -> int:
+    def read_blob_index(self, table: str) -> list[dict]:
+        """Read the compact Parquet index for an on-demand blob table."""
+        import pyarrow.parquet as pq
+
+        try:
+            resp = self.storage.client.get_object(
+                Bucket=self.storage.bucket, Key=self.blob_index_key(table)
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("blob index unavailable %s: %s", table, exc)
+            return []
+        raw = resp["Body"].read()
+        self.storage.stats.s3_gets += 1
+        self.storage.stats.bytes_down += len(raw)
+        return pq.read_table(io.BytesIO(raw)).to_pylist()
+
+    def read_blob_index_versioned(self, table: str) -> tuple[list[dict], int]:
+        """Read the blob index and its object generation for compare-and-swap."""
+        import pyarrow.parquet as pq
+
+        try:
+            resp = self.storage.client.get_object(
+                Bucket=self.storage.bucket, Key=self.blob_index_key(table)
+            )
+        except Exception as exc:  # noqa: BLE001
+            if _is_missing_object(exc):
+                return [], 0
+            raise
+        raw = resp["Body"].read()
+        self.storage.stats.s3_gets += 1
+        self.storage.stats.bytes_down += len(raw)
+        return pq.read_table(io.BytesIO(raw)).to_pylist(), int(resp["Generation"])
+
+    def write_blob_index(self, table: str, entries: list[dict], *,
+                         expected_generation: int | None = None) -> int:
         """
         Write the lightweight index the browser mirrors.
 
@@ -226,6 +355,10 @@ class MarketStore:
         that it is small enough for IndexedDB while the 22 GB of payloads stay
         in S3, fetched on demand.
         """
+        if table == "organism_snapshots" and expected_generation is None:
+            raise RuntimeError(
+                "organism snapshot index updates require a generation precondition"
+            )
         import pyarrow as pa
         import pyarrow.parquet as pq
 
@@ -235,12 +368,15 @@ class MarketStore:
             compression="zstd", compression_level=6,
         )
         body = buf.getvalue()
-        self.storage.client.put_object(
-            Bucket=self.storage.bucket,
-            Key=self.blob_index_key(table),
-            Body=body,
-            ContentType="application/vnd.apache.parquet",
-        )
+        kwargs = {
+            "Bucket": self.storage.bucket,
+            "Key": self.blob_index_key(table),
+            "Body": body,
+            "ContentType": "application/vnd.apache.parquet",
+        }
+        if expected_generation is not None:
+            kwargs["IfGenerationMatch"] = expected_generation
+        self.storage.client.put_object(**kwargs)
         self.storage.stats.s3_puts += 1
         return len(body)
 

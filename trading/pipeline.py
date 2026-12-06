@@ -4881,8 +4881,8 @@ class TrainingPipeline:
                 }
             metrics = MetricsCollector(db)
             self.metrics = metrics
+        lookback = int(os.getenv("GHOST_VALIDATION_LOOKBACK_SEC", str(getattr(self, "focus_lookback_sec", 172800))))
         if trades is None:
-            lookback = int(os.getenv("GHOST_VALIDATION_LOOKBACK_SEC", str(getattr(self, "focus_lookback_sec", 172800))))
             try:
                 trades = metrics.ghost_trade_snapshot(
                     limit=500, lookback_sec=lookback, strategy_id=strategy_id

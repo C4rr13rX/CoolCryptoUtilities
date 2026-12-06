@@ -170,8 +170,19 @@ def main() -> int:
     ap.add_argument("--bucket", default=os.getenv("HYBRID_BUCKET", "coolcrypto-hybrid"))
     ap.add_argument("--endpoint", default=os.getenv("AWS_S3_ENDPOINT_URL",
                                                    "http://localhost:9000"))
-    ap.add_argument("--admin-email", default=os.getenv("ADMIN_EMAIL", "admin"))
-    ap.add_argument("--admin-password", default=os.getenv("ADMIN_PASSWORD", "admin"))
+    ap.add_argument("--admin-email", default=os.getenv("ADMIN_EMAIL", ""))
+    ap.add_argument(
+        "--admin-password", default=os.getenv("ADMIN_PASSWORD"),
+        help="set a fresh PQ-auth password; the old Django password hash cannot be reused",
+    )
+    ap.add_argument(
+        "--skip-admin", action="store_true",
+        help="migrate application tables only; leave PQ-auth enrollment for a separate step",
+    )
+    ap.add_argument(
+        "--tables", default="",
+        help="comma-separated subset of MIGRATE_TABLES; defaults to all listed tables",
+    )
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
@@ -184,20 +195,28 @@ def main() -> int:
     print(f"target : s3://{args.bucket}/{BASE_PREFIX}  ({args.endpoint})")
     print(f"mode   : {'DRY RUN' if args.dry_run else 'WRITE'}\n")
 
+    selected = [t.strip() for t in args.tables.split(",") if t.strip()]
+    unknown = set(selected) - set(MIGRATE_TABLES)
+    if unknown:
+        ap.error(f"unknown table(s): {', '.join(sorted(unknown))}")
+    tables = selected or MIGRATE_TABLES
+    if not args.skip_admin and args.admin_password and not args.admin_email:
+        ap.error("--admin-email is required when --admin-password is provided")
+
     storage = SmartStorage(bucket=args.bucket, endpoint_url=args.endpoint)
     conn = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
 
     print("[1] application tables")
-    total = sum(migrate_table(storage, conn, t, args.dry_run) for t in MIGRATE_TABLES)
+    total = sum(migrate_table(storage, conn, t, args.dry_run) for t in tables)
 
     print("\n[2] operator account")
-    seed_admin(storage, args.admin_email, args.admin_password, args.dry_run)
+    if args.skip_admin or not args.admin_password:
+        print("  - skipped; no default or migrated credential was created")
+    else:
+        seed_admin(storage, args.admin_email, args.admin_password, args.dry_run)
 
     print(f"\n[3] skipped by design: {', '.join(sorted(SKIP_TABLES))}")
     print(f"\nmigrated {total} rows")
-    if not args.dry_run and args.admin_password == "admin":
-        print("\nWARNING: the admin password is 'admin'. Change it before this "
-              "stack is reachable from anywhere but localhost.")
     return 0
 
 

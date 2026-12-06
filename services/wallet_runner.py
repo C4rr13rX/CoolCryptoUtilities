@@ -31,6 +31,7 @@ def _python_supports_web3(python_bin: str) -> bool:
             stderr=subprocess.PIPE,
             text=True,
             timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         return proc.returncode == 0
     except Exception:
@@ -139,6 +140,7 @@ class WalletActionRunner:
                 errors="replace",
                 bufsize=1,
                 env=env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except Exception as exc:  # pragma: no cover - defensive
             self._finalize(False, f"spawn failed: {exc}", -1, log_lines)

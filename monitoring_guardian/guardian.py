@@ -68,18 +68,18 @@ from monitoring_guardian.recovery import RecoveryCoordinator
 
 
 def _agent_send(prompt: str) -> str:
-    """Run Guardian remediation through C0d3rV2 using the selected backend."""
+    """Run Guardian remediation through C0d3rV2 using the W1z4rD brain or configured backend."""
     from tools.ai_backend_mode import configured_backend
     from tools.c0d3rV2.delivery_runner import run_delivery_turn_detailed
 
-    backend = configured_backend("freeloader") or "freeloader"
+    backend = configured_backend("wizard") or "wizard"
     detail = run_delivery_turn_detailed(
         prompt,
         session_key=f"guardian-recovery:{int(time.time())}",
         workdir=PROJECT_ROOT,
         backend=backend,
         system_context=(
-            "You are the independent Guardian recovery agent operating through C0d3rV2. "
+            "You are the independent Guardian recovery agent operating through C0d3rV2 powered by the W1z4rD brain. "
             "Diagnose from evidence, make scoped repairs, test them, and do not hide failures. "
             "Never start duplicate services and never weaken authentication or safety controls."
         ),
@@ -460,17 +460,29 @@ def main() -> None:
 
 
 def _default_prompt_provider() -> str:
+    # 1. Check secure vault first
+    try:
+        from tools.secret_vault import get_secret
+        vault_prompt = get_secret('GUARDIAN_PROMPT')
+        if vault_prompt:
+            return vault_prompt
+    except Exception:
+        pass
+
+    # 2. Check database settings
     if get_guardian_settings:
         try:
             settings = get_guardian_settings()
             one_time = consume_one_time_prompt() if consume_one_time_prompt else None
             if one_time:
                 return one_time
-            return settings.get("default_prompt") or DEFAULT_GUARDIAN_PROMPT
+            prompt = settings.get('default_prompt')
+            if prompt and 'Keep upgrading the AI training' not in prompt:
+                return prompt
         except Exception:
-            return DEFAULT_GUARDIAN_PROMPT
+            pass
     return DEFAULT_GUARDIAN_PROMPT
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

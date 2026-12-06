@@ -841,6 +841,7 @@ def _quote_probe(
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             timeout=timeout_sec,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         output = proc.stdout or ""
         return {

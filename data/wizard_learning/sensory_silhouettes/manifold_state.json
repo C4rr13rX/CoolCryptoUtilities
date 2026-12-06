@@ -1,0 +1,4149 @@
+{
+  "version": 1,
+  "total_observations": 72,
+  "wbrain_shard_id": null,
+  "wbrain_manifest": null,
+  "concepts": {
+    "human": {
+      "version": 1,
+      "id": "sil-79a5478768d2",
+      "concept": "human",
+      "specific_concept": "human:walking",
+      "expression": "amused",
+      "silhouette": {
+        "path": "M45 12L50 12L50 13L51 13L51 14L52 14L52 16L53 16L53 21L52 21L52 23L51 23L51 24L50 24L50 27L56 27L56 30L61 30L61 48L56 48L56 56L59 56L59 85L54 85L54 56L41 56L41 85L36 85L36 56L39 56L39 48L34 48L34 30L39 30L39 27L45 27L45 24L44 24L44 23L43 23L43 21L42 21L42 16L43 16L43 14L44 14L44 13L45 13L45 12Z",
+        "width": 96,
+        "height": 96,
+        "vector": [
+          0.0,
+          0.056066,
+          0.045037,
+          0.0,
+          0.0,
+          0.264706,
+          0.242647,
+          0.0,
+          0.0,
+          0.139706,
+          0.132353,
+          0.0,
+          0.0,
+          0.059743,
+          0.059743,
+          0.0
+        ],
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 96 96\"><path fill=\"black\" fill-rule=\"evenodd\" d=\"M45 12L50 12L50 13L51 13L51 14L52 14L52 16L53 16L53 21L52 21L52 23L51 23L51 24L50 24L50 27L56 27L56 30L61 30L61 48L56 48L56 56L59 56L59 85L54 85L54 56L41 56L41 85L36 85L36 56L39 56L39 48L34 48L34 30L39 30L39 27L45 27L45 24L44 24L44 23L43 23L43 21L42 21L42 16L43 16L43 14L44 14L44 13L45 13L45 12Z\"/></svg>"
+      },
+      "part_variables": {
+        "aspect_ratio": 2.703704,
+        "bilateral_symmetry": 1.0,
+        "bottom_support_lobes": 2.0,
+        "core_torso_ratio": 0.636029,
+        "crown_head_ratio": 0.161765,
+        "extremity_count": 7.0,
+        "hole_count": 0.0,
+        "left_right_wing_appendage_span": 0.623162,
+        "lower_limb_base_ratio": 0.202206,
+        "perimeter_complexity": 2.137345,
+        "solidity_fill_ratio": 0.552004,
+        "vertical_centroid_norm": 0.462228
+      },
+      "context_metadata": {
+        "ambient_audio_rms": 0.11,
+        "camera_transport": "ble_glasses",
+        "dt_ms": 610.0,
+        "heading_deg": 0.0,
+        "location_tag": "courtyard_walkway",
+        "lux_level": 4050.0,
+        "pace_hz": 1.72,
+        "pitch_deg": 0.0,
+        "place_geohash": "dp3wj8",
+        "roll_deg": 0.0,
+        "sequence_index": 1.0,
+        "state_tag": "walking",
+        "time_phase": "morning",
+        "timestamp_ms": 1700003010610.0
+      },
+      "journal_notes": [],
+      "origin_node": "desktop-6e34b18",
+      "confirmed_at": "2026-11-22T09:42:41.972628+00:00",
+      "observation_count": 19,
+      "recent_vectors": [
+        [
+          0.0,
+          0.019002,
+          0.023753,
+          0.0,
+          0.0,
+          0.171813,
+          0.190816,
+          0.0,
+          0.0,
+          0.246239,
+          0.265241,
+          0.0,
+          0.0,
+          0.039588,
+          0.043547,
+          0.0
+        ],
+        [
+          0.0,
+          0.014252,
+          0.028504,
+          0.0,
+          0.0,
+          0.152811,
+          0.209818,
+          0.0,
+          0.0,
+          0.227237,
+          0.284244,
+          0.0,
+          0.0,
+          0.035629,
+          0.047506,
+          0.0
+        ],
+        [
+          0.0,
+          0.023753,
+          0.019002,
+          0.0,
+          0.0,
+          0.190816,
+          0.171813,
+          0.0,
+          0.0,
+          0.265241,
+          0.246239,
+          0.0,
+          0.0,
+          0.043547,
+          0.039588,
+          0.0
+        ],
+        [
+          0.0,
+          0.019002,
+          0.023753,
+          0.0,
+          0.0,
+          0.171813,
+          0.190816,
+          0.0,
+          0.0,
+          0.246239,
+          0.265241,
+          0.0,
+          0.0,
+          0.039588,
+          0.043547,
+          0.0
+        ],
+        [
+          0.0,
+          0.037949,
+          0.074872,
+          0.0,
+          0.0,
+          0.175385,
+          0.249231,
+          0.0,
+          0.0,
+          0.150769,
+          0.178462,
+          0.0,
+          0.0,
+          0.066667,
+          0.066667,
+          0.0
+        ],
+        [
+          0.0,
+          0.034007,
+          0.067096,
+          0.0,
+          0.0,
+          0.220588,
+          0.286765,
+          0.0,
+          0.0,
+          0.125,
+          0.147059,
+          0.0,
+          0.0,
+          0.059743,
+          0.059743,
+          0.0
+        ],
+        [
+          0.0,
+          0.062564,
+          0.050256,
+          0.0,
+          0.0,
+          0.224615,
+          0.2,
+          0.0,
+          0.0,
+          0.169231,
+          0.16,
+          0.0,
+          0.0,
+          0.066667,
+          0.066667,
+          0.0
+        ],
+        [
+          0.0,
+          0.056066,
+          0.045037,
+          0.0,
+          0.0,
+          0.264706,
+          0.242647,
+          0.0,
+          0.0,
+          0.139706,
+          0.132353,
+          0.0,
+          0.0,
+          0.059743,
+          0.059743,
+          0.0
+        ]
+      ]
+    },
+    "mug": {
+      "version": 1,
+      "id": "sil-a19ee2577879",
+      "concept": "mug",
+      "specific_concept": "mug:desk_resting",
+      "expression": "affectionate-tired",
+      "silhouette": {
+        "path": "M27 30L56 30L56 36L69 36L69 60L56 60L56 67L27 67L27 30ZM59 40L58 40L58 56L65 56L65 40L59 40Z",
+        "width": 96,
+        "height": 96,
+        "vector": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.296936,
+          0.191673,
+          0.0,
+          0.0,
+          0.313433,
+          0.197958,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 96 96\"><path fill=\"black\" fill-rule=\"evenodd\" d=\"M27 30L56 30L56 36L69 36L69 60L56 60L56 67L27 67L27 30ZM59 40L58 40L58 56L65 56L65 40L59 40Z\"/></svg>"
+      },
+      "part_variables": {
+        "aspect_ratio": 0.880952,
+        "bilateral_symmetry": 0.779262,
+        "bottom_support_lobes": 1.0,
+        "core_torso_ratio": 0.445405,
+        "crown_head_ratio": 0.235664,
+        "extremity_count": 4.0,
+        "hole_count": 1.0,
+        "left_right_wing_appendage_span": 0.505892,
+        "lower_limb_base_ratio": 0.318932,
+        "perimeter_complexity": 1.429407,
+        "solidity_fill_ratio": 0.819176,
+        "vertical_centroid_norm": 0.484363
+      },
+      "context_metadata": {
+        "ambient_audio_rms": 0.04,
+        "camera_transport": "usb_c_uvc",
+        "dt_ms": 0.0,
+        "heading_deg": 0.0,
+        "location_tag": "desk_surface",
+        "lux_level": 338.0,
+        "pace_hz": 0.01,
+        "pitch_deg": 0.0,
+        "place_geohash": "dp3wk2",
+        "roll_deg": 0.0,
+        "sequence_index": 0.0,
+        "state_tag": "stationary",
+        "time_phase": "afternoon",
+        "timestamp_ms": 1700000263000.0
+      },
+      "journal_notes": [],
+      "origin_node": "desktop-6e34b18",
+      "confirmed_at": "2026-11-22T09:42:41.315984+00:00",
+      "observation_count": 5,
+      "recent_vectors": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.296936,
+          0.191673,
+          0.0,
+          0.0,
+          0.313433,
+          0.197958,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.282797,
+          0.205813,
+          0.0,
+          0.0,
+          0.298507,
+          0.212883,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.296936,
+          0.191673,
+          0.0,
+          0.0,
+          0.313433,
+          0.197958,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.282797,
+          0.205813,
+          0.0,
+          0.0,
+          0.298507,
+          0.212883,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.296936,
+          0.191673,
+          0.0,
+          0.0,
+          0.313433,
+          0.197958,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ]
+    },
+    "bird": {
+      "version": 1,
+      "id": "sil-7a5179eecc0f",
+      "concept": "bird",
+      "specific_concept": "bird:flapping_flight",
+      "expression": "wonder",
+      "silhouette": {
+        "path": "M16 37L17 37L17 38L19 38L19 39L22 39L22 40L25 40L25 41L28 41L28 42L31 42L31 43L34 43L34 44L37 44L37 45L40 45L40 46L43 46L43 44L44 44L44 43L45 43L45 42L44 42L44 41L45 41L45 39L46 39L46 38L51 38L51 39L52 39L52 41L53 41L53 42L52 42L52 43L53 43L53 44L54 44L54 46L57 46L57 45L60 45L60 44L63 44L63 43L66 43L66 42L69 42L69 41L72 41L72 40L75 40L75 39L78 39L78 38L80 38L80 37L81 37L81 43L80 43L80 44L78 44L78 45L75 45L75 46L72 46L72 47L69 47L69 48L66 48L66 49L63 49L63 50L60 50L60 51L57 51L57 52L54 52L54 53L53 53L53 54L52 54L52 63L45 63L45 54L44 54L44 53L43 53L43 52L40 52L40 51L37 51L37 50L34 50L34 49L31 49L31 48L28 48L28 47L25 47L25 46L22 46L22 45L19 45L19 44L17 44L17 43L16 43L16 37Z",
+        "width": 96,
+        "height": 96,
+        "vector": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.089054,
+          0.2282,
+          0.235622,
+          0.100186,
+          0.0,
+          0.159555,
+          0.187384,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 96 96\"><path fill=\"black\" fill-rule=\"evenodd\" d=\"M16 37L17 37L17 38L19 38L19 39L22 39L22 40L25 40L25 41L28 41L28 42L31 42L31 43L34 43L34 44L37 44L37 45L40 45L40 46L43 46L43 44L44 44L44 43L45 43L45 42L44 42L44 41L45 41L45 39L46 39L46 38L51 38L51 39L52 39L52 41L53 41L53 42L52 42L52 43L53 43L53 44L54 44L54 46L57 46L57 45L60 45L60 44L63 44L63 43L66 43L66 42L69 42L69 41L72 41L72 40L75 40L75 39L78 39L78 38L80 38L80 37L81 37L81 43L80 43L80 44L78 44L78 45L75 45L75 46L72 46L72 47L69 47L69 48L66 48L66 49L63 49L63 50L60 50L60 51L57 51L57 52L54 52L54 53L53 53L53 54L52 54L52 63L45 63L45 54L44 54L44 53L43 53L43 52L40 52L40 51L37 51L37 50L34 50L34 49L31 49L31 48L28 48L28 47L25 47L25 46L22 46L22 45L19 45L19 44L17 44L17 43L16 43L16 37Z\"/></svg>"
+      },
+      "part_variables": {
+        "aspect_ratio": 0.4,
+        "bilateral_symmetry": 1.0,
+        "bottom_support_lobes": 1.0,
+        "core_torso_ratio": 0.660482,
+        "crown_head_ratio": 0.235622,
+        "extremity_count": 6.0,
+        "hole_count": 0.0,
+        "left_right_wing_appendage_span": 0.434137,
+        "lower_limb_base_ratio": 0.103896,
+        "perimeter_complexity": 2.369018,
+        "solidity_fill_ratio": 0.318935,
+        "vertical_centroid_norm": 0.366705
+      },
+      "context_metadata": {
+        "ambient_audio_rms": 0.12,
+        "camera_transport": "phone_camera",
+        "dt_ms": 410.0,
+        "heading_deg": 0.0,
+        "location_tag": "park_canopy",
+        "lux_level": 5800.0,
+        "pace_hz": 6.8,
+        "pitch_deg": 0.0,
+        "place_geohash": "dp3wm5",
+        "roll_deg": 0.0,
+        "sequence_index": 1.0,
+        "state_tag": "flapping",
+        "time_phase": "morning",
+        "timestamp_ms": 1700003013410.0
+      },
+      "journal_notes": [],
+      "origin_node": "desktop-6e34b18",
+      "confirmed_at": "2026-11-22T09:42:41.998226+00:00",
+      "observation_count": 28,
+      "recent_vectors": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.291089,
+          0.350495,
+          0.0,
+          0.0,
+          0.162376,
+          0.19604,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.089054,
+          0.239332,
+          0.246753,
+          0.100186,
+          0.0,
+          0.148423,
+          0.176252,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.249505,
+          0.392079,
+          0.0,
+          0.0,
+          0.128713,
+          0.229703,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.089054,
+          0.2282,
+          0.235622,
+          0.100186,
+          0.0,
+          0.159555,
+          0.187384,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.249505,
+          0.392079,
+          0.0,
+          0.0,
+          0.128713,
+          0.229703,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.089054,
+          0.239332,
+          0.246753,
+          0.100186,
+          0.0,
+          0.148423,
+          0.176252,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.332673,
+          0.308911,
+          0.0,
+          0.0,
+          0.19604,
+          0.162376,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.089054,
+          0.2282,
+          0.235622,
+          0.100186,
+          0.0,
+          0.159555,
+          0.187384,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ]
+    },
+    "vehicle": {
+      "version": 1,
+      "id": "sil-b404ed3c370c",
+      "concept": "vehicle",
+      "specific_concept": "vehicle:approaching",
+      "expression": "neutral",
+      "silhouette": {
+        "path": "M27 38L70 38L70 47L79 47L79 62L74 62L74 65L73 65L73 66L72 66L72 67L70 67L70 68L65 68L65 67L63 67L63 66L62 66L62 65L61 65L61 62L36 62L36 65L35 65L35 66L34 66L34 67L32 67L32 68L27 68L27 67L25 67L25 66L24 66L24 65L23 65L23 62L18 62L18 47L27 47L27 38Z",
+        "width": 96,
+        "height": 96,
+        "vector": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.004196,
+          0.148951,
+          0.155245,
+          0.004895,
+          0.060839,
+          0.277622,
+          0.274825,
+          0.073427,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 96 96\"><path fill=\"black\" fill-rule=\"evenodd\" d=\"M27 38L70 38L70 47L79 47L79 62L74 62L74 65L73 65L73 66L72 66L72 67L70 67L70 68L65 68L65 67L63 67L63 66L62 66L62 65L61 65L61 62L36 62L36 65L35 65L35 66L34 66L34 67L32 67L32 68L27 68L27 67L25 67L25 66L24 66L24 65L23 65L23 62L18 62L18 47L27 47L27 38Z\"/></svg>"
+      },
+      "part_variables": {
+        "aspect_ratio": 0.491803,
+        "bilateral_symmetry": 1.0,
+        "bottom_support_lobes": 2.0,
+        "core_torso_ratio": 0.572028,
+        "crown_head_ratio": 0.21049,
+        "extremity_count": 5.0,
+        "hole_count": 0.0,
+        "left_right_wing_appendage_span": 0.597203,
+        "lower_limb_base_ratio": 0.217483,
+        "perimeter_complexity": 1.282548,
+        "solidity_fill_ratio": 0.781421,
+        "vertical_centroid_norm": 0.455152
+      },
+      "context_metadata": {
+        "ambient_audio_rms": 0.34,
+        "camera_transport": "wifi_stream",
+        "dt_ms": 800.0,
+        "heading_deg": 0.0,
+        "location_tag": "roadside_curb",
+        "lux_level": 7975.0,
+        "pace_hz": 2.07,
+        "pitch_deg": 0.0,
+        "place_geohash": "dp3wq1",
+        "roll_deg": 0.0,
+        "sequence_index": 1.0,
+        "state_tag": "in_vehicle_lane",
+        "time_phase": "midday",
+        "timestamp_ms": 1700002126800.0
+      },
+      "journal_notes": [],
+      "origin_node": "desktop-6e34b18",
+      "confirmed_at": "2026-11-22T09:42:41.897396+00:00",
+      "observation_count": 20,
+      "recent_vectors": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.002999,
+          0.146177,
+          0.152924,
+          0.003748,
+          0.041979,
+          0.29985,
+          0.29985,
+          0.052474,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.004196,
+          0.148951,
+          0.155245,
+          0.004895,
+          0.060839,
+          0.277622,
+          0.274825,
+          0.073427,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.002999,
+          0.146177,
+          0.152924,
+          0.003748,
+          0.041979,
+          0.29985,
+          0.29985,
+          0.052474,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.004196,
+          0.148951,
+          0.155245,
+          0.004895,
+          0.060839,
+          0.277622,
+          0.274825,
+          0.073427,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.002999,
+          0.146177,
+          0.152924,
+          0.003748,
+          0.041979,
+          0.29985,
+          0.29985,
+          0.052474,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.004196,
+          0.148951,
+          0.155245,
+          0.004895,
+          0.060839,
+          0.277622,
+          0.274825,
+          0.073427,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.002999,
+          0.146177,
+          0.152924,
+          0.003748,
+          0.041979,
+          0.29985,
+          0.29985,
+          0.052474,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.004196,
+          0.148951,
+          0.155245,
+          0.004895,
+          0.060839,
+          0.277622,
+          0.274825,
+          0.073427,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ]
+    }
+  },
+  "invariant_envelopes": {
+    "human": {
+      "concept": "human",
+      "sample_count": 19,
+      "vector_min": [
+        0.0,
+        0.014252,
+        0.019002,
+        0.0,
+        0.0,
+        0.152811,
+        0.171813,
+        0.0,
+        0.0,
+        0.125,
+        0.132353,
+        0.0,
+        0.0,
+        0.035629,
+        0.039588,
+        0.0
+      ],
+      "vector_max": [
+        0.0,
+        0.062564,
+        0.074872,
+        0.0,
+        0.0,
+        0.264706,
+        0.286765,
+        0.0,
+        0.0,
+        0.265241,
+        0.284244,
+        0.0,
+        0.0,
+        0.066667,
+        0.066667,
+        0.0
+      ],
+      "vector_mean": [
+        0.0,
+        0.041587,
+        0.048478,
+        0.0,
+        0.0,
+        0.211752,
+        0.227035,
+        0.0,
+        0.0,
+        0.174381,
+        0.181746,
+        0.0,
+        0.0,
+        0.057198,
+        0.057824,
+        0.0
+      ],
+      "part_ranges": {
+        "aspect_ratio": {
+          "min": 1.903226,
+          "max": 3.842105,
+          "mean": 2.912463,
+          "count": 19
+        },
+        "bilateral_symmetry": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 19
+        },
+        "bottom_support_lobes": {
+          "min": 1.0,
+          "max": 2.0,
+          "mean": 1.736841,
+          "count": 19
+        },
+        "core_torso_ratio": {
+          "min": 0.534442,
+          "max": 0.636029,
+          "mean": 0.591486,
+          "count": 19
+        },
+        "crown_head_ratio": {
+          "min": 0.10293,
+          "max": 0.186667,
+          "mean": 0.155456,
+          "count": 19
+        },
+        "extremity_count": {
+          "min": 4.0,
+          "max": 7.0,
+          "mean": 5.473685,
+          "count": 19
+        },
+        "hole_count": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 19
+        },
+        "left_right_wing_appendage_span": {
+          "min": 0.474268,
+          "max": 0.623162,
+          "mean": 0.560331,
+          "count": 19
+        },
+        "lower_limb_base_ratio": {
+          "min": 0.202206,
+          "max": 0.362629,
+          "mean": 0.253057,
+          "count": 19
+        },
+        "perimeter_complexity": {
+          "min": 1.35064,
+          "max": 2.137345,
+          "mean": 1.879824,
+          "count": 19
+        },
+        "solidity_fill_ratio": {
+          "min": 0.552004,
+          "max": 0.702956,
+          "mean": 0.644075,
+          "count": 19
+        },
+        "vertical_centroid_norm": {
+          "min": 0.462228,
+          "max": 0.560771,
+          "mean": 0.493963,
+          "count": 19
+        }
+      },
+      "intrinsic_ranges": {
+        "intrinsic_aspect_ratio": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 19
+        },
+        "intrinsic_top_mass": {
+          "min": 0.4054,
+          "max": 0.6085,
+          "mean": 0.528859,
+          "count": 19
+        },
+        "intrinsic_bottom_mass": {
+          "min": 0.3915,
+          "max": 0.5946,
+          "mean": 0.471141,
+          "count": 19
+        },
+        "intrinsic_lr_symmetry": {
+          "min": 0.8599,
+          "max": 0.9596,
+          "mean": 0.932659,
+          "count": 19
+        },
+        "intrinsic_center_density": {
+          "min": 0.7538,
+          "max": 0.8741,
+          "mean": 0.794889,
+          "count": 19
+        },
+        "intrinsic_lr_balance": {
+          "min": -0.1401,
+          "max": 0.0467,
+          "mean": -0.030163,
+          "count": 19
+        }
+      },
+      "observed_context_keys": {
+        "ambient_audio_rms": 19,
+        "camera_transport": 19,
+        "heading_deg": 19,
+        "location_tag": 19,
+        "lux_level": 19,
+        "pace_hz": 19,
+        "pitch_deg": 19,
+        "place_geohash": 19,
+        "roll_deg": 19,
+        "sequence_index": 19,
+        "state_tag": 19,
+        "time_phase": 19,
+        "timestamp_ms": 19
+      },
+      "context_tag_values": {
+        "camera_transport": [
+          "ble_glasses",
+          "ble_necklace"
+        ],
+        "location_tag": [
+          "courtyard_walkway",
+          "studio_lounge"
+        ],
+        "place_geohash": [
+          "dp3wj8",
+          "dp3wk2"
+        ],
+        "state_tag": [
+          "stationary",
+          "walking",
+          "seated"
+        ],
+        "time_phase": [
+          "morning",
+          "afternoon"
+        ]
+      },
+      "context_numeric_ranges": {
+        "ambient_audio_rms": {
+          "min": 0.07,
+          "max": 0.3,
+          "mean": 0.135788,
+          "count": 19
+        },
+        "heading_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 19
+        },
+        "lux_level": {
+          "min": 320.0,
+          "max": 4220.0,
+          "mean": 3055.263158,
+          "count": 19
+        },
+        "pace_hz": {
+          "min": 0.1,
+          "max": 1.87,
+          "mean": 0.77,
+          "count": 19
+        },
+        "pitch_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 19
+        },
+        "roll_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 19
+        },
+        "sequence_index": {
+          "min": 0.0,
+          "max": 1.0,
+          "mean": 0.368421,
+          "count": 19
+        },
+        "timestamp_ms": {
+          "min": 1700000000000.0,
+          "max": 1700003010610.0,
+          "mean": 1700000714437.8948,
+          "count": 19
+        }
+      }
+    },
+    "mug": {
+      "concept": "mug",
+      "sample_count": 5,
+      "vector_min": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.282797,
+        0.191673,
+        0.0,
+        0.0,
+        0.298507,
+        0.197958,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vector_max": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.296936,
+        0.205813,
+        0.0,
+        0.0,
+        0.313433,
+        0.212883,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vector_mean": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.291281,
+        0.197329,
+        0.0,
+        0.0,
+        0.307463,
+        0.203928,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "part_ranges": {
+        "aspect_ratio": {
+          "min": 0.880952,
+          "max": 0.880952,
+          "mean": 0.880952,
+          "count": 5
+        },
+        "bilateral_symmetry": {
+          "min": 0.779262,
+          "max": 0.779262,
+          "mean": 0.779262,
+          "count": 5
+        },
+        "bottom_support_lobes": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 5
+        },
+        "core_torso_ratio": {
+          "min": 0.445405,
+          "max": 0.445405,
+          "mean": 0.445405,
+          "count": 5
+        },
+        "crown_head_ratio": {
+          "min": 0.235664,
+          "max": 0.235664,
+          "mean": 0.235664,
+          "count": 5
+        },
+        "extremity_count": {
+          "min": 4.0,
+          "max": 4.0,
+          "mean": 4.0,
+          "count": 5
+        },
+        "hole_count": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 5
+        },
+        "left_right_wing_appendage_span": {
+          "min": 0.505892,
+          "max": 0.505892,
+          "mean": 0.505892,
+          "count": 5
+        },
+        "lower_limb_base_ratio": {
+          "min": 0.318932,
+          "max": 0.318932,
+          "mean": 0.318932,
+          "count": 5
+        },
+        "perimeter_complexity": {
+          "min": 1.429407,
+          "max": 1.429407,
+          "mean": 1.429407,
+          "count": 5
+        },
+        "solidity_fill_ratio": {
+          "min": 0.819176,
+          "max": 0.819176,
+          "mean": 0.819176,
+          "count": 5
+        },
+        "vertical_centroid_norm": {
+          "min": 0.484363,
+          "max": 0.484363,
+          "mean": 0.484363,
+          "count": 5
+        }
+      },
+      "intrinsic_ranges": {
+        "intrinsic_aspect_ratio": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 5
+        },
+        "intrinsic_top_mass": {
+          "min": 0.4886,
+          "max": 0.4886,
+          "mean": 0.4886,
+          "count": 5
+        },
+        "intrinsic_bottom_mass": {
+          "min": 0.5114,
+          "max": 0.5114,
+          "mean": 0.5114,
+          "count": 5
+        },
+        "intrinsic_lr_symmetry": {
+          "min": 0.7793,
+          "max": 0.8374,
+          "mean": 0.80254,
+          "count": 5
+        },
+        "intrinsic_center_density": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 5
+        },
+        "intrinsic_lr_balance": {
+          "min": 0.1626,
+          "max": 0.2207,
+          "mean": 0.19746,
+          "count": 5
+        }
+      },
+      "observed_context_keys": {
+        "ambient_audio_rms": 5,
+        "camera_transport": 5,
+        "heading_deg": 5,
+        "location_tag": 5,
+        "lux_level": 5,
+        "pace_hz": 5,
+        "pitch_deg": 5,
+        "place_geohash": 5,
+        "roll_deg": 5,
+        "sequence_index": 5,
+        "state_tag": 5,
+        "time_phase": 5,
+        "timestamp_ms": 5
+      },
+      "context_tag_values": {
+        "camera_transport": [
+          "usb_c_uvc"
+        ],
+        "location_tag": [
+          "desk_surface"
+        ],
+        "place_geohash": [
+          "dp3wk2"
+        ],
+        "state_tag": [
+          "stationary"
+        ],
+        "time_phase": [
+          "afternoon"
+        ]
+      },
+      "context_numeric_ranges": {
+        "ambient_audio_rms": {
+          "min": 0.04,
+          "max": 0.04,
+          "mean": 0.04,
+          "count": 5
+        },
+        "heading_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 5
+        },
+        "lux_level": {
+          "min": 290.0,
+          "max": 338.0,
+          "mean": 314.0,
+          "count": 5
+        },
+        "pace_hz": {
+          "min": 0.01,
+          "max": 0.01,
+          "mean": 0.01,
+          "count": 5
+        },
+        "pitch_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 5
+        },
+        "roll_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 5
+        },
+        "sequence_index": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 5
+        },
+        "timestamp_ms": {
+          "min": 1700000203000.0,
+          "max": 1700000263000.0,
+          "mean": 1700000233000.0,
+          "count": 5
+        }
+      }
+    },
+    "bird": {
+      "concept": "bird",
+      "sample_count": 28,
+      "vector_min": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.2282,
+        0.235622,
+        0.0,
+        0.0,
+        0.128713,
+        0.162376,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vector_max": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.089054,
+        0.332673,
+        0.392079,
+        0.100186,
+        0.0,
+        0.19604,
+        0.229703,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vector_mean": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.044527,
+        0.262427,
+        0.295842,
+        0.050093,
+        0.0,
+        0.158183,
+        0.188929,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "part_ranges": {
+        "aspect_ratio": {
+          "min": 0.4,
+          "max": 1.809524,
+          "mean": 1.116301,
+          "count": 28
+        },
+        "bilateral_symmetry": {
+          "min": 0.982178,
+          "max": 1.0,
+          "mean": 0.991089,
+          "count": 28
+        },
+        "bottom_support_lobes": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 28
+        },
+        "core_torso_ratio": {
+          "min": 0.635644,
+          "max": 0.666048,
+          "mean": 0.649454,
+          "count": 28
+        },
+        "crown_head_ratio": {
+          "min": 0.178218,
+          "max": 0.235622,
+          "mean": 0.202282,
+          "count": 28
+        },
+        "extremity_count": {
+          "min": 5.0,
+          "max": 6.0,
+          "mean": 5.5,
+          "count": 28
+        },
+        "hole_count": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 28
+        },
+        "left_right_wing_appendage_span": {
+          "min": 0.425743,
+          "max": 0.434137,
+          "mean": 0.42994,
+          "count": 28
+        },
+        "lower_limb_base_ratio": {
+          "min": 0.103896,
+          "max": 0.186139,
+          "mean": 0.148265,
+          "count": 28
+        },
+        "perimeter_complexity": {
+          "min": 1.379482,
+          "max": 2.498237,
+          "mean": 1.906555,
+          "count": 28
+        },
+        "solidity_fill_ratio": {
+          "min": 0.285942,
+          "max": 0.632832,
+          "mean": 0.467637,
+          "count": 28
+        },
+        "vertical_centroid_norm": {
+          "min": 0.366705,
+          "max": 0.457061,
+          "mean": 0.420393,
+          "count": 28
+        }
+      },
+      "intrinsic_ranges": {
+        "intrinsic_aspect_ratio": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 28
+        },
+        "intrinsic_top_mass": {
+          "min": 0.6416,
+          "max": 0.6753,
+          "mean": 0.652901,
+          "count": 28
+        },
+        "intrinsic_bottom_mass": {
+          "min": 0.3247,
+          "max": 0.3584,
+          "mean": 0.347099,
+          "count": 28
+        },
+        "intrinsic_lr_symmetry": {
+          "min": 0.7564,
+          "max": 0.9536,
+          "mean": 0.909749,
+          "count": 28
+        },
+        "intrinsic_center_density": {
+          "min": 0.8108,
+          "max": 1.0,
+          "mean": 0.9054,
+          "count": 28
+        },
+        "intrinsic_lr_balance": {
+          "min": -0.2436,
+          "max": 0.0574,
+          "mean": -0.069749,
+          "count": 28
+        }
+      },
+      "observed_context_keys": {
+        "ambient_audio_rms": 28,
+        "camera_transport": 28,
+        "heading_deg": 28,
+        "location_tag": 28,
+        "lux_level": 28,
+        "pace_hz": 28,
+        "pitch_deg": 28,
+        "place_geohash": 28,
+        "roll_deg": 28,
+        "sequence_index": 28,
+        "state_tag": 28,
+        "time_phase": 28,
+        "timestamp_ms": 28
+      },
+      "context_tag_values": {
+        "camera_transport": [
+          "phone_camera"
+        ],
+        "location_tag": [
+          "park_canopy"
+        ],
+        "place_geohash": [
+          "dp3wm5"
+        ],
+        "state_tag": [
+          "perched",
+          "flapping"
+        ],
+        "time_phase": [
+          "morning",
+          "afternoon"
+        ]
+      },
+      "context_numeric_ranges": {
+        "ambient_audio_rms": {
+          "min": 0.09,
+          "max": 0.12,
+          "mean": 0.105,
+          "count": 28
+        },
+        "heading_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 28
+        },
+        "lux_level": {
+          "min": 5400.0,
+          "max": 6700.0,
+          "mean": 6030.714285,
+          "count": 28
+        },
+        "pace_hz": {
+          "min": 0.18,
+          "max": 8.0,
+          "mean": 3.495358,
+          "count": 28
+        },
+        "pitch_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 28
+        },
+        "roll_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 28
+        },
+        "sequence_index": {
+          "min": 0.0,
+          "max": 1.0,
+          "mean": 0.5,
+          "count": 28
+        },
+        "timestamp_ms": {
+          "min": 1700001000000.0,
+          "max": 1700003013410.0,
+          "mean": 1700001343637.8572,
+          "count": 28
+        }
+      }
+    },
+    "vehicle": {
+      "concept": "vehicle",
+      "sample_count": 20,
+      "vector_min": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.002999,
+        0.146177,
+        0.152924,
+        0.003748,
+        0.041979,
+        0.277622,
+        0.274825,
+        0.052474,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vector_max": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.004196,
+        0.148951,
+        0.155245,
+        0.004895,
+        0.060839,
+        0.29985,
+        0.29985,
+        0.073427,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vector_mean": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.003598,
+        0.147564,
+        0.154085,
+        0.004321,
+        0.051409,
+        0.288736,
+        0.287338,
+        0.062951,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "part_ranges": {
+        "aspect_ratio": {
+          "min": 0.491803,
+          "max": 0.526316,
+          "mean": 0.509059,
+          "count": 20
+        },
+        "bilateral_symmetry": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 20
+        },
+        "bottom_support_lobes": {
+          "min": 2.0,
+          "max": 2.0,
+          "mean": 2.0,
+          "count": 20
+        },
+        "core_torso_ratio": {
+          "min": 0.571214,
+          "max": 0.572028,
+          "mean": 0.571621,
+          "count": 20
+        },
+        "crown_head_ratio": {
+          "min": 0.204648,
+          "max": 0.21049,
+          "mean": 0.207569,
+          "count": 20
+        },
+        "extremity_count": {
+          "min": 5.0,
+          "max": 5.0,
+          "mean": 5.0,
+          "count": 20
+        },
+        "hole_count": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 20
+        },
+        "left_right_wing_appendage_span": {
+          "min": 0.597203,
+          "max": 0.601949,
+          "mean": 0.599576,
+          "count": 20
+        },
+        "lower_limb_base_ratio": {
+          "min": 0.217483,
+          "max": 0.224138,
+          "mean": 0.220811,
+          "count": 20
+        },
+        "perimeter_complexity": {
+          "min": 1.273137,
+          "max": 1.282548,
+          "mean": 1.277842,
+          "count": 20
+        },
+        "solidity_fill_ratio": {
+          "min": 0.780117,
+          "max": 0.781421,
+          "mean": 0.780769,
+          "count": 20
+        },
+        "vertical_centroid_norm": {
+          "min": 0.455152,
+          "max": 0.46032,
+          "mean": 0.457736,
+          "count": 20
+        }
+      },
+      "intrinsic_ranges": {
+        "intrinsic_aspect_ratio": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 20
+        },
+        "intrinsic_top_mass": {
+          "min": 0.3058,
+          "max": 0.3133,
+          "mean": 0.30955,
+          "count": 20
+        },
+        "intrinsic_bottom_mass": {
+          "min": 0.6867,
+          "max": 0.6942,
+          "mean": 0.69045,
+          "count": 20
+        },
+        "intrinsic_lr_symmetry": {
+          "min": 0.9776,
+          "max": 0.982,
+          "mean": 0.9798,
+          "count": 20
+        },
+        "intrinsic_center_density": {
+          "min": 0.8566,
+          "max": 0.8988,
+          "mean": 0.8777,
+          "count": 20
+        },
+        "intrinsic_lr_balance": {
+          "min": -0.018,
+          "max": -0.0168,
+          "mean": -0.0174,
+          "count": 20
+        }
+      },
+      "observed_context_keys": {
+        "ambient_audio_rms": 20,
+        "camera_transport": 20,
+        "heading_deg": 20,
+        "location_tag": 20,
+        "lux_level": 20,
+        "pace_hz": 20,
+        "pitch_deg": 20,
+        "place_geohash": 20,
+        "roll_deg": 20,
+        "sequence_index": 20,
+        "state_tag": 20,
+        "time_phase": 20,
+        "timestamp_ms": 20
+      },
+      "context_tag_values": {
+        "camera_transport": [
+          "wifi_stream"
+        ],
+        "location_tag": [
+          "roadside_curb"
+        ],
+        "place_geohash": [
+          "dp3wq1"
+        ],
+        "state_tag": [
+          "stationary",
+          "in_vehicle_lane"
+        ],
+        "time_phase": [
+          "midday"
+        ]
+      },
+      "context_numeric_ranges": {
+        "ambient_audio_rms": {
+          "min": 0.14,
+          "max": 0.34,
+          "mean": 0.24,
+          "count": 20
+        },
+        "heading_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 20
+        },
+        "lux_level": {
+          "min": 7200.0,
+          "max": 7975.0,
+          "mean": 7598.75,
+          "count": 20
+        },
+        "pace_hz": {
+          "min": 0.02,
+          "max": 2.51,
+          "mean": 1.078,
+          "count": 20
+        },
+        "pitch_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 20
+        },
+        "roll_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 20
+        },
+        "sequence_index": {
+          "min": 0.0,
+          "max": 1.0,
+          "mean": 0.5,
+          "count": 20
+        },
+        "timestamp_ms": {
+          "min": 1700002000000.0,
+          "max": 1700002126800.0,
+          "mean": 1700002063400.0,
+          "count": 20
+        }
+      }
+    }
+  },
+  "subconcept_envelopes": {
+    "human:standing": {
+      "concept": "human:standing",
+      "sample_count": 7,
+      "vector_min": [
+        0.0,
+        0.037949,
+        0.050256,
+        0.0,
+        0.0,
+        0.175385,
+        0.2,
+        0.0,
+        0.0,
+        0.150769,
+        0.16,
+        0.0,
+        0.0,
+        0.066667,
+        0.066667,
+        0.0
+      ],
+      "vector_max": [
+        0.0,
+        0.062564,
+        0.074872,
+        0.0,
+        0.0,
+        0.224615,
+        0.249231,
+        0.0,
+        0.0,
+        0.169231,
+        0.178462,
+        0.0,
+        0.0,
+        0.066667,
+        0.066667,
+        0.0
+      ],
+      "vector_mean": [
+        0.0,
+        0.052015,
+        0.060806,
+        0.0,
+        0.0,
+        0.203516,
+        0.221099,
+        0.0,
+        0.0,
+        0.161319,
+        0.167912,
+        0.0,
+        0.0,
+        0.066667,
+        0.066667,
+        0.0
+      ],
+      "part_ranges": {
+        "aspect_ratio": {
+          "min": 3.842105,
+          "max": 3.842105,
+          "mean": 3.842105,
+          "count": 7
+        },
+        "bilateral_symmetry": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 7
+        },
+        "bottom_support_lobes": {
+          "min": 2.0,
+          "max": 2.0,
+          "mean": 2.0,
+          "count": 7
+        },
+        "core_torso_ratio": {
+          "min": 0.587692,
+          "max": 0.587692,
+          "mean": 0.587692,
+          "count": 7
+        },
+        "crown_head_ratio": {
+          "min": 0.186667,
+          "max": 0.186667,
+          "mean": 0.186667,
+          "count": 7
+        },
+        "extremity_count": {
+          "min": 5.0,
+          "max": 5.0,
+          "mean": 5.0,
+          "count": 7
+        },
+        "hole_count": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 7
+        },
+        "left_right_wing_appendage_span": {
+          "min": 0.558974,
+          "max": 0.558974,
+          "mean": 0.558974,
+          "count": 7
+        },
+        "lower_limb_base_ratio": {
+          "min": 0.225641,
+          "max": 0.225641,
+          "mean": 0.225641,
+          "count": 7
+        },
+        "perimeter_complexity": {
+          "min": 2.017615,
+          "max": 2.017615,
+          "mean": 2.017615,
+          "count": 7
+        },
+        "solidity_fill_ratio": {
+          "min": 0.702956,
+          "max": 0.702956,
+          "mean": 0.702956,
+          "count": 7
+        },
+        "vertical_centroid_norm": {
+          "min": 0.477977,
+          "max": 0.477977,
+          "mean": 0.477977,
+          "count": 7
+        }
+      },
+      "intrinsic_ranges": {
+        "intrinsic_aspect_ratio": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 7
+        },
+        "intrinsic_top_mass": {
+          "min": 0.5374,
+          "max": 0.5374,
+          "mean": 0.5374,
+          "count": 7
+        },
+        "intrinsic_bottom_mass": {
+          "min": 0.4626,
+          "max": 0.4626,
+          "mean": 0.4626,
+          "count": 7
+        },
+        "intrinsic_lr_symmetry": {
+          "min": 0.8615,
+          "max": 0.9538,
+          "mean": 0.927428,
+          "count": 7
+        },
+        "intrinsic_center_density": {
+          "min": 0.7538,
+          "max": 0.7538,
+          "mean": 0.7538,
+          "count": 7
+        },
+        "intrinsic_lr_balance": {
+          "min": -0.1385,
+          "max": 0.0462,
+          "mean": -0.032972,
+          "count": 7
+        }
+      },
+      "observed_context_keys": {
+        "ambient_audio_rms": 7,
+        "camera_transport": 7,
+        "heading_deg": 7,
+        "location_tag": 7,
+        "lux_level": 7,
+        "pace_hz": 7,
+        "pitch_deg": 7,
+        "place_geohash": 7,
+        "roll_deg": 7,
+        "sequence_index": 7,
+        "state_tag": 7,
+        "time_phase": 7,
+        "timestamp_ms": 7
+      },
+      "context_tag_values": {
+        "camera_transport": [
+          "ble_glasses"
+        ],
+        "location_tag": [
+          "courtyard_walkway"
+        ],
+        "place_geohash": [
+          "dp3wj8"
+        ],
+        "state_tag": [
+          "stationary"
+        ],
+        "time_phase": [
+          "morning"
+        ]
+      },
+      "context_numeric_ranges": {
+        "ambient_audio_rms": {
+          "min": 0.07,
+          "max": 0.08,
+          "mean": 0.072857,
+          "count": 7
+        },
+        "heading_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 7
+        },
+        "lux_level": {
+          "min": 3800.0,
+          "max": 4160.0,
+          "mean": 3985.714285,
+          "count": 7
+        },
+        "pace_hz": {
+          "min": 0.1,
+          "max": 0.14,
+          "mean": 0.12,
+          "count": 7
+        },
+        "pitch_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 7
+        },
+        "roll_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 7
+        },
+        "sequence_index": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 7
+        },
+        "timestamp_ms": {
+          "min": 1700000000000.0,
+          "max": 1700003010000.0,
+          "mean": 1700000887142.8572,
+          "count": 7
+        }
+      }
+    },
+    "human:walking": {
+      "concept": "human:walking",
+      "sample_count": 7,
+      "vector_min": [
+        0.0,
+        0.034007,
+        0.045037,
+        0.0,
+        0.0,
+        0.220588,
+        0.242647,
+        0.0,
+        0.0,
+        0.125,
+        0.132353,
+        0.0,
+        0.0,
+        0.059743,
+        0.059743,
+        0.0
+      ],
+      "vector_max": [
+        0.0,
+        0.056066,
+        0.067096,
+        0.0,
+        0.0,
+        0.264706,
+        0.286765,
+        0.0,
+        0.0,
+        0.139706,
+        0.147059,
+        0.0,
+        0.0,
+        0.059743,
+        0.059743,
+        0.0
+      ],
+      "vector_mean": [
+        0.0,
+        0.046613,
+        0.05449,
+        0.0,
+        0.0,
+        0.245798,
+        0.261555,
+        0.0,
+        0.0,
+        0.133403,
+        0.138656,
+        0.0,
+        0.0,
+        0.059743,
+        0.059743,
+        0.0
+      ],
+      "part_ranges": {
+        "aspect_ratio": {
+          "min": 2.703704,
+          "max": 2.703704,
+          "mean": 2.703704,
+          "count": 7
+        },
+        "bilateral_symmetry": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 7
+        },
+        "bottom_support_lobes": {
+          "min": 2.0,
+          "max": 2.0,
+          "mean": 2.0,
+          "count": 7
+        },
+        "core_torso_ratio": {
+          "min": 0.636029,
+          "max": 0.636029,
+          "mean": 0.636029,
+          "count": 7
+        },
+        "crown_head_ratio": {
+          "min": 0.161765,
+          "max": 0.161765,
+          "mean": 0.161765,
+          "count": 7
+        },
+        "extremity_count": {
+          "min": 7.0,
+          "max": 7.0,
+          "mean": 7.0,
+          "count": 7
+        },
+        "hole_count": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 7
+        },
+        "left_right_wing_appendage_span": {
+          "min": 0.623162,
+          "max": 0.623162,
+          "mean": 0.623162,
+          "count": 7
+        },
+        "lower_limb_base_ratio": {
+          "min": 0.202206,
+          "max": 0.202206,
+          "mean": 0.202206,
+          "count": 7
+        },
+        "perimeter_complexity": {
+          "min": 2.107028,
+          "max": 2.137345,
+          "mean": 2.12002,
+          "count": 7
+        },
+        "solidity_fill_ratio": {
+          "min": 0.552004,
+          "max": 0.552004,
+          "mean": 0.552004,
+          "count": 7
+        },
+        "vertical_centroid_norm": {
+          "min": 0.462228,
+          "max": 0.462228,
+          "mean": 0.462228,
+          "count": 7
+        }
+      },
+      "intrinsic_ranges": {
+        "intrinsic_aspect_ratio": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 7
+        },
+        "intrinsic_top_mass": {
+          "min": 0.6085,
+          "max": 0.6085,
+          "mean": 0.6085,
+          "count": 7
+        },
+        "intrinsic_bottom_mass": {
+          "min": 0.3915,
+          "max": 0.3915,
+          "mean": 0.3915,
+          "count": 7
+        },
+        "intrinsic_lr_symmetry": {
+          "min": 0.8787,
+          "max": 0.9596,
+          "mean": 0.936485,
+          "count": 7
+        },
+        "intrinsic_center_density": {
+          "min": 0.7794,
+          "max": 0.7794,
+          "mean": 0.7794,
+          "count": 7
+        },
+        "intrinsic_lr_balance": {
+          "min": -0.1213,
+          "max": 0.0404,
+          "mean": -0.028885,
+          "count": 7
+        }
+      },
+      "observed_context_keys": {
+        "ambient_audio_rms": 7,
+        "camera_transport": 7,
+        "heading_deg": 7,
+        "location_tag": 7,
+        "lux_level": 7,
+        "pace_hz": 7,
+        "pitch_deg": 7,
+        "place_geohash": 7,
+        "roll_deg": 7,
+        "sequence_index": 7,
+        "state_tag": 7,
+        "time_phase": 7,
+        "timestamp_ms": 7
+      },
+      "context_tag_values": {
+        "camera_transport": [
+          "ble_glasses"
+        ],
+        "location_tag": [
+          "courtyard_walkway"
+        ],
+        "place_geohash": [
+          "dp3wj8"
+        ],
+        "state_tag": [
+          "walking"
+        ],
+        "time_phase": [
+          "morning"
+        ]
+      },
+      "context_numeric_ranges": {
+        "ambient_audio_rms": {
+          "min": 0.11,
+          "max": 0.11,
+          "mean": 0.11,
+          "count": 7
+        },
+        "heading_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 7
+        },
+        "lux_level": {
+          "min": 3900.0,
+          "max": 4220.0,
+          "mean": 4057.142857,
+          "count": 7
+        },
+        "pace_hz": {
+          "min": 1.55,
+          "max": 1.87,
+          "mean": 1.712857,
+          "count": 7
+        },
+        "pitch_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 7
+        },
+        "roll_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 7
+        },
+        "sequence_index": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 7
+        },
+        "timestamp_ms": {
+          "min": 1700000000620.0,
+          "max": 1700003010610.0,
+          "mean": 1700000887760.0,
+          "count": 7
+        }
+      }
+    },
+    "human:seated_conversation": {
+      "concept": "human:seated_conversation",
+      "sample_count": 5,
+      "vector_min": [
+        0.0,
+        0.014252,
+        0.019002,
+        0.0,
+        0.0,
+        0.152811,
+        0.171813,
+        0.0,
+        0.0,
+        0.227237,
+        0.246239,
+        0.0,
+        0.0,
+        0.035629,
+        0.039588,
+        0.0
+      ],
+      "vector_max": [
+        0.0,
+        0.023753,
+        0.028504,
+        0.0,
+        0.0,
+        0.190816,
+        0.209818,
+        0.0,
+        0.0,
+        0.265241,
+        0.284244,
+        0.0,
+        0.0,
+        0.043547,
+        0.047506,
+        0.0
+      ],
+      "vector_mean": [
+        0.0,
+        0.019953,
+        0.022803,
+        0.0,
+        0.0,
+        0.175614,
+        0.187015,
+        0.0,
+        0.0,
+        0.25004,
+        0.261441,
+        0.0,
+        0.0,
+        0.04038,
+        0.042755,
+        0.0
+      ],
+      "part_ranges": {
+        "aspect_ratio": {
+          "min": 1.903226,
+          "max": 1.903226,
+          "mean": 1.903226,
+          "count": 5
+        },
+        "bilateral_symmetry": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 5
+        },
+        "bottom_support_lobes": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 5
+        },
+        "core_torso_ratio": {
+          "min": 0.534442,
+          "max": 0.534442,
+          "mean": 0.534442,
+          "count": 5
+        },
+        "crown_head_ratio": {
+          "min": 0.10293,
+          "max": 0.10293,
+          "mean": 0.10293,
+          "count": 5
+        },
+        "extremity_count": {
+          "min": 4.0,
+          "max": 4.0,
+          "mean": 4.0,
+          "count": 5
+        },
+        "hole_count": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 5
+        },
+        "left_right_wing_appendage_span": {
+          "min": 0.474268,
+          "max": 0.474268,
+          "mean": 0.474268,
+          "count": 5
+        },
+        "lower_limb_base_ratio": {
+          "min": 0.362629,
+          "max": 0.362629,
+          "mean": 0.362629,
+          "count": 5
+        },
+        "perimeter_complexity": {
+          "min": 1.35064,
+          "max": 1.35064,
+          "mean": 1.35064,
+          "count": 5
+        },
+        "solidity_fill_ratio": {
+          "min": 0.690541,
+          "max": 0.690541,
+          "mean": 0.690541,
+          "count": 5
+        },
+        "vertical_centroid_norm": {
+          "min": 0.560771,
+          "max": 0.560771,
+          "mean": 0.560771,
+          "count": 5
+        }
+      },
+      "intrinsic_ranges": {
+        "intrinsic_aspect_ratio": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 5
+        },
+        "intrinsic_top_mass": {
+          "min": 0.4054,
+          "max": 0.4054,
+          "mean": 0.4054,
+          "count": 5
+        },
+        "intrinsic_bottom_mass": {
+          "min": 0.5946,
+          "max": 0.5946,
+          "mean": 0.5946,
+          "count": 5
+        },
+        "intrinsic_lr_symmetry": {
+          "min": 0.8599,
+          "max": 0.9533,
+          "mean": 0.93462,
+          "count": 5
+        },
+        "intrinsic_center_density": {
+          "min": 0.8741,
+          "max": 0.8741,
+          "mean": 0.8741,
+          "count": 5
+        },
+        "intrinsic_lr_balance": {
+          "min": -0.1401,
+          "max": 0.0467,
+          "mean": -0.02802,
+          "count": 5
+        }
+      },
+      "observed_context_keys": {
+        "ambient_audio_rms": 5,
+        "camera_transport": 5,
+        "heading_deg": 5,
+        "location_tag": 5,
+        "lux_level": 5,
+        "pace_hz": 5,
+        "pitch_deg": 5,
+        "place_geohash": 5,
+        "roll_deg": 5,
+        "sequence_index": 5,
+        "state_tag": 5,
+        "time_phase": 5,
+        "timestamp_ms": 5
+      },
+      "context_tag_values": {
+        "camera_transport": [
+          "ble_necklace"
+        ],
+        "location_tag": [
+          "studio_lounge"
+        ],
+        "place_geohash": [
+          "dp3wk2"
+        ],
+        "state_tag": [
+          "seated"
+        ],
+        "time_phase": [
+          "afternoon"
+        ]
+      },
+      "context_numeric_ranges": {
+        "ambient_audio_rms": {
+          "min": 0.22,
+          "max": 0.3,
+          "mean": 0.26,
+          "count": 5
+        },
+        "heading_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 5
+        },
+        "lux_level": {
+          "min": 320.0,
+          "max": 380.0,
+          "mean": 350.0,
+          "count": 5
+        },
+        "pace_hz": {
+          "min": 0.3,
+          "max": 0.42,
+          "mean": 0.36,
+          "count": 5
+        },
+        "pitch_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 5
+        },
+        "roll_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 5
+        },
+        "sequence_index": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 5
+        },
+        "timestamp_ms": {
+          "min": 1700000200000.0,
+          "max": 1700000260000.0,
+          "mean": 1700000230000.0,
+          "count": 5
+        }
+      }
+    },
+    "mug:desk_resting": {
+      "concept": "mug:desk_resting",
+      "sample_count": 5,
+      "vector_min": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.282797,
+        0.191673,
+        0.0,
+        0.0,
+        0.298507,
+        0.197958,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vector_max": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.296936,
+        0.205813,
+        0.0,
+        0.0,
+        0.313433,
+        0.212883,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vector_mean": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.291281,
+        0.197329,
+        0.0,
+        0.0,
+        0.307463,
+        0.203928,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "part_ranges": {
+        "aspect_ratio": {
+          "min": 0.880952,
+          "max": 0.880952,
+          "mean": 0.880952,
+          "count": 5
+        },
+        "bilateral_symmetry": {
+          "min": 0.779262,
+          "max": 0.779262,
+          "mean": 0.779262,
+          "count": 5
+        },
+        "bottom_support_lobes": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 5
+        },
+        "core_torso_ratio": {
+          "min": 0.445405,
+          "max": 0.445405,
+          "mean": 0.445405,
+          "count": 5
+        },
+        "crown_head_ratio": {
+          "min": 0.235664,
+          "max": 0.235664,
+          "mean": 0.235664,
+          "count": 5
+        },
+        "extremity_count": {
+          "min": 4.0,
+          "max": 4.0,
+          "mean": 4.0,
+          "count": 5
+        },
+        "hole_count": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 5
+        },
+        "left_right_wing_appendage_span": {
+          "min": 0.505892,
+          "max": 0.505892,
+          "mean": 0.505892,
+          "count": 5
+        },
+        "lower_limb_base_ratio": {
+          "min": 0.318932,
+          "max": 0.318932,
+          "mean": 0.318932,
+          "count": 5
+        },
+        "perimeter_complexity": {
+          "min": 1.429407,
+          "max": 1.429407,
+          "mean": 1.429407,
+          "count": 5
+        },
+        "solidity_fill_ratio": {
+          "min": 0.819176,
+          "max": 0.819176,
+          "mean": 0.819176,
+          "count": 5
+        },
+        "vertical_centroid_norm": {
+          "min": 0.484363,
+          "max": 0.484363,
+          "mean": 0.484363,
+          "count": 5
+        }
+      },
+      "intrinsic_ranges": {
+        "intrinsic_aspect_ratio": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 5
+        },
+        "intrinsic_top_mass": {
+          "min": 0.4886,
+          "max": 0.4886,
+          "mean": 0.4886,
+          "count": 5
+        },
+        "intrinsic_bottom_mass": {
+          "min": 0.5114,
+          "max": 0.5114,
+          "mean": 0.5114,
+          "count": 5
+        },
+        "intrinsic_lr_symmetry": {
+          "min": 0.7793,
+          "max": 0.8374,
+          "mean": 0.80254,
+          "count": 5
+        },
+        "intrinsic_center_density": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 5
+        },
+        "intrinsic_lr_balance": {
+          "min": 0.1626,
+          "max": 0.2207,
+          "mean": 0.19746,
+          "count": 5
+        }
+      },
+      "observed_context_keys": {
+        "ambient_audio_rms": 5,
+        "camera_transport": 5,
+        "heading_deg": 5,
+        "location_tag": 5,
+        "lux_level": 5,
+        "pace_hz": 5,
+        "pitch_deg": 5,
+        "place_geohash": 5,
+        "roll_deg": 5,
+        "sequence_index": 5,
+        "state_tag": 5,
+        "time_phase": 5,
+        "timestamp_ms": 5
+      },
+      "context_tag_values": {
+        "camera_transport": [
+          "usb_c_uvc"
+        ],
+        "location_tag": [
+          "desk_surface"
+        ],
+        "place_geohash": [
+          "dp3wk2"
+        ],
+        "state_tag": [
+          "stationary"
+        ],
+        "time_phase": [
+          "afternoon"
+        ]
+      },
+      "context_numeric_ranges": {
+        "ambient_audio_rms": {
+          "min": 0.04,
+          "max": 0.04,
+          "mean": 0.04,
+          "count": 5
+        },
+        "heading_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 5
+        },
+        "lux_level": {
+          "min": 290.0,
+          "max": 338.0,
+          "mean": 314.0,
+          "count": 5
+        },
+        "pace_hz": {
+          "min": 0.01,
+          "max": 0.01,
+          "mean": 0.01,
+          "count": 5
+        },
+        "pitch_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 5
+        },
+        "roll_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 5
+        },
+        "sequence_index": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 5
+        },
+        "timestamp_ms": {
+          "min": 1700000203000.0,
+          "max": 1700000263000.0,
+          "mean": 1700000233000.0,
+          "count": 5
+        }
+      }
+    },
+    "bird:perched": {
+      "concept": "bird:perched",
+      "sample_count": 14,
+      "vector_min": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.249505,
+        0.308911,
+        0.0,
+        0.0,
+        0.128713,
+        0.162376,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vector_max": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.332673,
+        0.392079,
+        0.0,
+        0.0,
+        0.19604,
+        0.229703,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vector_mean": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.291089,
+        0.350495,
+        0.0,
+        0.0,
+        0.162377,
+        0.19604,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "part_ranges": {
+        "aspect_ratio": {
+          "min": 1.809524,
+          "max": 1.809524,
+          "mean": 1.809524,
+          "count": 14
+        },
+        "bilateral_symmetry": {
+          "min": 0.982178,
+          "max": 0.982178,
+          "mean": 0.982178,
+          "count": 14
+        },
+        "bottom_support_lobes": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 14
+        },
+        "core_torso_ratio": {
+          "min": 0.635644,
+          "max": 0.635644,
+          "mean": 0.635644,
+          "count": 14
+        },
+        "crown_head_ratio": {
+          "min": 0.178218,
+          "max": 0.178218,
+          "mean": 0.178218,
+          "count": 14
+        },
+        "extremity_count": {
+          "min": 5.0,
+          "max": 5.0,
+          "mean": 5.0,
+          "count": 14
+        },
+        "hole_count": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 14
+        },
+        "left_right_wing_appendage_span": {
+          "min": 0.425743,
+          "max": 0.425743,
+          "mean": 0.425743,
+          "count": 14
+        },
+        "lower_limb_base_ratio": {
+          "min": 0.186139,
+          "max": 0.186139,
+          "mean": 0.186139,
+          "count": 14
+        },
+        "perimeter_complexity": {
+          "min": 1.379482,
+          "max": 1.379482,
+          "mean": 1.379482,
+          "count": 14
+        },
+        "solidity_fill_ratio": {
+          "min": 0.632832,
+          "max": 0.632832,
+          "mean": 0.632832,
+          "count": 14
+        },
+        "vertical_centroid_norm": {
+          "min": 0.457061,
+          "max": 0.457061,
+          "mean": 0.457061,
+          "count": 14
+        }
+      },
+      "intrinsic_ranges": {
+        "intrinsic_aspect_ratio": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 14
+        },
+        "intrinsic_top_mass": {
+          "min": 0.6416,
+          "max": 0.6416,
+          "mean": 0.6416,
+          "count": 14
+        },
+        "intrinsic_bottom_mass": {
+          "min": 0.3584,
+          "max": 0.3584,
+          "mean": 0.3584,
+          "count": 14
+        },
+        "intrinsic_lr_symmetry": {
+          "min": 0.7564,
+          "max": 0.9426,
+          "mean": 0.865901,
+          "count": 14
+        },
+        "intrinsic_center_density": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 14
+        },
+        "intrinsic_lr_balance": {
+          "min": -0.2436,
+          "max": 0.0574,
+          "mean": -0.0931,
+          "count": 14
+        }
+      },
+      "observed_context_keys": {
+        "ambient_audio_rms": 14,
+        "camera_transport": 14,
+        "heading_deg": 14,
+        "location_tag": 14,
+        "lux_level": 14,
+        "pace_hz": 14,
+        "pitch_deg": 14,
+        "place_geohash": 14,
+        "roll_deg": 14,
+        "sequence_index": 14,
+        "state_tag": 14,
+        "time_phase": 14,
+        "timestamp_ms": 14
+      },
+      "context_tag_values": {
+        "camera_transport": [
+          "phone_camera"
+        ],
+        "location_tag": [
+          "park_canopy"
+        ],
+        "place_geohash": [
+          "dp3wm5"
+        ],
+        "state_tag": [
+          "perched"
+        ],
+        "time_phase": [
+          "morning",
+          "afternoon"
+        ]
+      },
+      "context_numeric_ranges": {
+        "ambient_audio_rms": {
+          "min": 0.09,
+          "max": 0.09,
+          "mean": 0.09,
+          "count": 14
+        },
+        "heading_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 14
+        },
+        "lux_level": {
+          "min": 5400.0,
+          "max": 6610.0,
+          "mean": 5961.428572,
+          "count": 14
+        },
+        "pace_hz": {
+          "min": 0.18,
+          "max": 0.27,
+          "mean": 0.222857,
+          "count": 14
+        },
+        "pitch_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 14
+        },
+        "roll_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 14
+        },
+        "sequence_index": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 14
+        },
+        "timestamp_ms": {
+          "min": 1700001000000.0,
+          "max": 1700003013000.0,
+          "mean": 1700001343428.5715,
+          "count": 14
+        }
+      }
+    },
+    "bird:flapping_flight": {
+      "concept": "bird:flapping_flight",
+      "sample_count": 14,
+      "vector_min": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.089054,
+        0.2282,
+        0.235622,
+        0.100186,
+        0.0,
+        0.148423,
+        0.176252,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vector_max": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.089054,
+        0.239332,
+        0.246753,
+        0.100186,
+        0.0,
+        0.159555,
+        0.187384,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vector_mean": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.089054,
+        0.233766,
+        0.241187,
+        0.100186,
+        0.0,
+        0.153989,
+        0.181818,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "part_ranges": {
+        "aspect_ratio": {
+          "min": 0.4,
+          "max": 0.446154,
+          "mean": 0.423077,
+          "count": 14
+        },
+        "bilateral_symmetry": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 14
+        },
+        "bottom_support_lobes": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 14
+        },
+        "core_torso_ratio": {
+          "min": 0.660482,
+          "max": 0.666048,
+          "mean": 0.663265,
+          "count": 14
+        },
+        "crown_head_ratio": {
+          "min": 0.217069,
+          "max": 0.235622,
+          "mean": 0.226346,
+          "count": 14
+        },
+        "extremity_count": {
+          "min": 6.0,
+          "max": 6.0,
+          "mean": 6.0,
+          "count": 14
+        },
+        "hole_count": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 14
+        },
+        "left_right_wing_appendage_span": {
+          "min": 0.434137,
+          "max": 0.434137,
+          "mean": 0.434137,
+          "count": 14
+        },
+        "lower_limb_base_ratio": {
+          "min": 0.103896,
+          "max": 0.116883,
+          "mean": 0.11039,
+          "count": 14
+        },
+        "perimeter_complexity": {
+          "min": 2.369018,
+          "max": 2.498237,
+          "mean": 2.433628,
+          "count": 14
+        },
+        "solidity_fill_ratio": {
+          "min": 0.285942,
+          "max": 0.318935,
+          "mean": 0.302438,
+          "count": 14
+        },
+        "vertical_centroid_norm": {
+          "min": 0.366705,
+          "max": 0.400742,
+          "mean": 0.383723,
+          "count": 14
+        }
+      },
+      "intrinsic_ranges": {
+        "intrinsic_aspect_ratio": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 14
+        },
+        "intrinsic_top_mass": {
+          "min": 0.6531,
+          "max": 0.6753,
+          "mean": 0.6642,
+          "count": 14
+        },
+        "intrinsic_bottom_mass": {
+          "min": 0.3247,
+          "max": 0.3469,
+          "mean": 0.3358,
+          "count": 14
+        },
+        "intrinsic_lr_symmetry": {
+          "min": 0.9536,
+          "max": 0.9536,
+          "mean": 0.9536,
+          "count": 14
+        },
+        "intrinsic_center_density": {
+          "min": 0.8108,
+          "max": 0.8108,
+          "mean": 0.8108,
+          "count": 14
+        },
+        "intrinsic_lr_balance": {
+          "min": -0.0464,
+          "max": -0.0464,
+          "mean": -0.0464,
+          "count": 14
+        }
+      },
+      "observed_context_keys": {
+        "ambient_audio_rms": 14,
+        "camera_transport": 14,
+        "heading_deg": 14,
+        "location_tag": 14,
+        "lux_level": 14,
+        "pace_hz": 14,
+        "pitch_deg": 14,
+        "place_geohash": 14,
+        "roll_deg": 14,
+        "sequence_index": 14,
+        "state_tag": 14,
+        "time_phase": 14,
+        "timestamp_ms": 14
+      },
+      "context_tag_values": {
+        "camera_transport": [
+          "phone_camera"
+        ],
+        "location_tag": [
+          "park_canopy"
+        ],
+        "place_geohash": [
+          "dp3wm5"
+        ],
+        "state_tag": [
+          "flapping"
+        ],
+        "time_phase": [
+          "morning",
+          "afternoon"
+        ]
+      },
+      "context_numeric_ranges": {
+        "ambient_audio_rms": {
+          "min": 0.12,
+          "max": 0.12,
+          "mean": 0.12,
+          "count": 14
+        },
+        "heading_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 14
+        },
+        "lux_level": {
+          "min": 5600.0,
+          "max": 6700.0,
+          "mean": 6100.0,
+          "count": 14
+        },
+        "pace_hz": {
+          "min": 5.8,
+          "max": 8.0,
+          "mean": 6.767857,
+          "count": 14
+        },
+        "pitch_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 14
+        },
+        "roll_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 14
+        },
+        "sequence_index": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 14
+        },
+        "timestamp_ms": {
+          "min": 1700001000420.0,
+          "max": 1700003013410.0,
+          "mean": 1700001343847.1428,
+          "count": 14
+        }
+      }
+    },
+    "vehicle:parked": {
+      "concept": "vehicle:parked",
+      "sample_count": 10,
+      "vector_min": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.002999,
+        0.146177,
+        0.152924,
+        0.003748,
+        0.041979,
+        0.29985,
+        0.29985,
+        0.052474,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vector_max": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.002999,
+        0.146177,
+        0.152924,
+        0.003748,
+        0.041979,
+        0.29985,
+        0.29985,
+        0.052474,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vector_mean": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.002999,
+        0.146177,
+        0.152924,
+        0.003748,
+        0.041979,
+        0.29985,
+        0.29985,
+        0.052474,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "part_ranges": {
+        "aspect_ratio": {
+          "min": 0.526316,
+          "max": 0.526316,
+          "mean": 0.526316,
+          "count": 10
+        },
+        "bilateral_symmetry": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 10
+        },
+        "bottom_support_lobes": {
+          "min": 2.0,
+          "max": 2.0,
+          "mean": 2.0,
+          "count": 10
+        },
+        "core_torso_ratio": {
+          "min": 0.571214,
+          "max": 0.571214,
+          "mean": 0.571214,
+          "count": 10
+        },
+        "crown_head_ratio": {
+          "min": 0.204648,
+          "max": 0.204648,
+          "mean": 0.204648,
+          "count": 10
+        },
+        "extremity_count": {
+          "min": 5.0,
+          "max": 5.0,
+          "mean": 5.0,
+          "count": 10
+        },
+        "hole_count": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 10
+        },
+        "left_right_wing_appendage_span": {
+          "min": 0.601949,
+          "max": 0.601949,
+          "mean": 0.601949,
+          "count": 10
+        },
+        "lower_limb_base_ratio": {
+          "min": 0.224138,
+          "max": 0.224138,
+          "mean": 0.224138,
+          "count": 10
+        },
+        "perimeter_complexity": {
+          "min": 1.273137,
+          "max": 1.273137,
+          "mean": 1.273137,
+          "count": 10
+        },
+        "solidity_fill_ratio": {
+          "min": 0.780117,
+          "max": 0.780117,
+          "mean": 0.780117,
+          "count": 10
+        },
+        "vertical_centroid_norm": {
+          "min": 0.46032,
+          "max": 0.46032,
+          "mean": 0.46032,
+          "count": 10
+        }
+      },
+      "intrinsic_ranges": {
+        "intrinsic_aspect_ratio": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 10
+        },
+        "intrinsic_top_mass": {
+          "min": 0.3058,
+          "max": 0.3058,
+          "mean": 0.3058,
+          "count": 10
+        },
+        "intrinsic_bottom_mass": {
+          "min": 0.6942,
+          "max": 0.6942,
+          "mean": 0.6942,
+          "count": 10
+        },
+        "intrinsic_lr_symmetry": {
+          "min": 0.982,
+          "max": 0.982,
+          "mean": 0.982,
+          "count": 10
+        },
+        "intrinsic_center_density": {
+          "min": 0.8988,
+          "max": 0.8988,
+          "mean": 0.8988,
+          "count": 10
+        },
+        "intrinsic_lr_balance": {
+          "min": -0.018,
+          "max": -0.018,
+          "mean": -0.018,
+          "count": 10
+        }
+      },
+      "observed_context_keys": {
+        "ambient_audio_rms": 10,
+        "camera_transport": 10,
+        "heading_deg": 10,
+        "location_tag": 10,
+        "lux_level": 10,
+        "pace_hz": 10,
+        "pitch_deg": 10,
+        "place_geohash": 10,
+        "roll_deg": 10,
+        "sequence_index": 10,
+        "state_tag": 10,
+        "time_phase": 10,
+        "timestamp_ms": 10
+      },
+      "context_tag_values": {
+        "camera_transport": [
+          "wifi_stream"
+        ],
+        "location_tag": [
+          "roadside_curb"
+        ],
+        "place_geohash": [
+          "dp3wq1"
+        ],
+        "state_tag": [
+          "stationary"
+        ],
+        "time_phase": [
+          "midday"
+        ]
+      },
+      "context_numeric_ranges": {
+        "ambient_audio_rms": {
+          "min": 0.14,
+          "max": 0.14,
+          "mean": 0.14,
+          "count": 10
+        },
+        "heading_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 10
+        },
+        "lux_level": {
+          "min": 7200.0,
+          "max": 7920.0,
+          "mean": 7560.0,
+          "count": 10
+        },
+        "pace_hz": {
+          "min": 0.02,
+          "max": 0.02,
+          "mean": 0.02,
+          "count": 10
+        },
+        "pitch_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 10
+        },
+        "roll_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 10
+        },
+        "sequence_index": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 10
+        },
+        "timestamp_ms": {
+          "min": 1700002000000.0,
+          "max": 1700002126000.0,
+          "mean": 1700002063000.0,
+          "count": 10
+        }
+      }
+    },
+    "vehicle:approaching": {
+      "concept": "vehicle:approaching",
+      "sample_count": 10,
+      "vector_min": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.004196,
+        0.148951,
+        0.155245,
+        0.004895,
+        0.060839,
+        0.277622,
+        0.274825,
+        0.073427,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vector_max": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.004196,
+        0.148951,
+        0.155245,
+        0.004895,
+        0.060839,
+        0.277622,
+        0.274825,
+        0.073427,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vector_mean": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.004196,
+        0.148951,
+        0.155245,
+        0.004895,
+        0.060839,
+        0.277622,
+        0.274825,
+        0.073427,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "part_ranges": {
+        "aspect_ratio": {
+          "min": 0.491803,
+          "max": 0.491803,
+          "mean": 0.491803,
+          "count": 10
+        },
+        "bilateral_symmetry": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 10
+        },
+        "bottom_support_lobes": {
+          "min": 2.0,
+          "max": 2.0,
+          "mean": 2.0,
+          "count": 10
+        },
+        "core_torso_ratio": {
+          "min": 0.572028,
+          "max": 0.572028,
+          "mean": 0.572028,
+          "count": 10
+        },
+        "crown_head_ratio": {
+          "min": 0.21049,
+          "max": 0.21049,
+          "mean": 0.21049,
+          "count": 10
+        },
+        "extremity_count": {
+          "min": 5.0,
+          "max": 5.0,
+          "mean": 5.0,
+          "count": 10
+        },
+        "hole_count": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 10
+        },
+        "left_right_wing_appendage_span": {
+          "min": 0.597203,
+          "max": 0.597203,
+          "mean": 0.597203,
+          "count": 10
+        },
+        "lower_limb_base_ratio": {
+          "min": 0.217483,
+          "max": 0.217483,
+          "mean": 0.217483,
+          "count": 10
+        },
+        "perimeter_complexity": {
+          "min": 1.282548,
+          "max": 1.282548,
+          "mean": 1.282548,
+          "count": 10
+        },
+        "solidity_fill_ratio": {
+          "min": 0.781421,
+          "max": 0.781421,
+          "mean": 0.781421,
+          "count": 10
+        },
+        "vertical_centroid_norm": {
+          "min": 0.455152,
+          "max": 0.455152,
+          "mean": 0.455152,
+          "count": 10
+        }
+      },
+      "intrinsic_ranges": {
+        "intrinsic_aspect_ratio": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 10
+        },
+        "intrinsic_top_mass": {
+          "min": 0.3133,
+          "max": 0.3133,
+          "mean": 0.3133,
+          "count": 10
+        },
+        "intrinsic_bottom_mass": {
+          "min": 0.6867,
+          "max": 0.6867,
+          "mean": 0.6867,
+          "count": 10
+        },
+        "intrinsic_lr_symmetry": {
+          "min": 0.9776,
+          "max": 0.9776,
+          "mean": 0.9776,
+          "count": 10
+        },
+        "intrinsic_center_density": {
+          "min": 0.8566,
+          "max": 0.8566,
+          "mean": 0.8566,
+          "count": 10
+        },
+        "intrinsic_lr_balance": {
+          "min": -0.0168,
+          "max": -0.0168,
+          "mean": -0.0168,
+          "count": 10
+        }
+      },
+      "observed_context_keys": {
+        "ambient_audio_rms": 10,
+        "camera_transport": 10,
+        "heading_deg": 10,
+        "location_tag": 10,
+        "lux_level": 10,
+        "pace_hz": 10,
+        "pitch_deg": 10,
+        "place_geohash": 10,
+        "roll_deg": 10,
+        "sequence_index": 10,
+        "state_tag": 10,
+        "time_phase": 10,
+        "timestamp_ms": 10
+      },
+      "context_tag_values": {
+        "camera_transport": [
+          "wifi_stream"
+        ],
+        "location_tag": [
+          "roadside_curb"
+        ],
+        "place_geohash": [
+          "dp3wq1"
+        ],
+        "state_tag": [
+          "in_vehicle_lane"
+        ],
+        "time_phase": [
+          "midday"
+        ]
+      },
+      "context_numeric_ranges": {
+        "ambient_audio_rms": {
+          "min": 0.34,
+          "max": 0.34,
+          "mean": 0.34,
+          "count": 10
+        },
+        "heading_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 10
+        },
+        "lux_level": {
+          "min": 7300.0,
+          "max": 7975.0,
+          "mean": 7637.5,
+          "count": 10
+        },
+        "pace_hz": {
+          "min": 1.85,
+          "max": 2.51,
+          "mean": 2.136,
+          "count": 10
+        },
+        "pitch_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 10
+        },
+        "roll_deg": {
+          "min": 0.0,
+          "max": 0.0,
+          "mean": 0.0,
+          "count": 10
+        },
+        "sequence_index": {
+          "min": 1.0,
+          "max": 1.0,
+          "mean": 1.0,
+          "count": 10
+        },
+        "timestamp_ms": {
+          "min": 1700002000800.0,
+          "max": 1700002126800.0,
+          "mean": 1700002063800.0,
+          "count": 10
+        }
+      }
+    }
+  },
+  "temporal_transitions": {
+    "human->human": {
+      "from_concept": "human",
+      "to_concept": "human",
+      "count": 12,
+      "mean_dt_ms": 486.35,
+      "mean_pace_hz": 1.0659,
+      "context_tags": [
+        "courtyard_walkway",
+        "morning",
+        "studio_lounge",
+        "afternoon"
+      ],
+      "target_vector_mean": [
+        0.0,
+        0.045923,
+        0.054224,
+        0.0,
+        0.0,
+        0.22595,
+        0.241763,
+        0.0,
+        0.0,
+        0.153255,
+        0.157812,
+        0.0,
+        0.0,
+        0.060701,
+        0.060371,
+        0.0
+      ],
+      "probability": 0.6316
+    },
+    "human->mug": {
+      "from_concept": "human",
+      "to_concept": "mug",
+      "count": 5,
+      "mean_dt_ms": 120.0,
+      "mean_pace_hz": 0.01,
+      "context_tags": [
+        "desk_surface",
+        "afternoon"
+      ],
+      "target_vector_mean": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.291281,
+        0.197329,
+        0.0,
+        0.0,
+        0.307463,
+        0.203928,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.2632
+    },
+    "mug->human": {
+      "from_concept": "mug",
+      "to_concept": "human",
+      "count": 4,
+      "mean_dt_ms": 120.0,
+      "mean_pace_hz": 0.375,
+      "context_tags": [
+        "studio_lounge",
+        "afternoon"
+      ],
+      "target_vector_mean": [
+        0.0,
+        0.019002,
+        0.023753,
+        0.0,
+        0.0,
+        0.171813,
+        0.190816,
+        0.0,
+        0.0,
+        0.246239,
+        0.265242,
+        0.0,
+        0.0,
+        0.039588,
+        0.043547,
+        0.0
+      ],
+      "probability": 0.8
+    },
+    "mug->bird": {
+      "from_concept": "mug",
+      "to_concept": "bird",
+      "count": 1,
+      "mean_dt_ms": 120.0,
+      "mean_pace_hz": 0.18,
+      "context_tags": [
+        "park_canopy",
+        "morning"
+      ],
+      "target_vector_mean": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.332673,
+        0.308911,
+        0.0,
+        0.0,
+        0.19604,
+        0.162376,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.2
+    },
+    "bird->bird": {
+      "from_concept": "bird",
+      "to_concept": "bird",
+      "count": 25,
+      "mean_dt_ms": 120.0,
+      "mean_pace_hz": 3.8907,
+      "context_tags": [
+        "park_canopy",
+        "morning",
+        "afternoon"
+      ],
+      "target_vector_mean": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.049871,
+        0.257325,
+        0.290947,
+        0.056104,
+        0.0,
+        0.156333,
+        0.189422,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.9259
+    },
+    "bird->vehicle": {
+      "from_concept": "bird",
+      "to_concept": "vehicle",
+      "count": 1,
+      "mean_dt_ms": 120.0,
+      "mean_pace_hz": 0.02,
+      "context_tags": [
+        "roadside_curb",
+        "midday"
+      ],
+      "target_vector_mean": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.002999,
+        0.146177,
+        0.152924,
+        0.003748,
+        0.041979,
+        0.29985,
+        0.29985,
+        0.052474,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.037
+    },
+    "vehicle->vehicle": {
+      "from_concept": "vehicle",
+      "to_concept": "vehicle",
+      "count": 19,
+      "mean_dt_ms": 120.0,
+      "mean_pace_hz": 1.1337,
+      "context_tags": [
+        "roadside_curb",
+        "midday"
+      ],
+      "target_vector_mean": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.003629,
+        0.147637,
+        0.154145,
+        0.004351,
+        0.051905,
+        0.288151,
+        0.286678,
+        0.063502,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.95
+    },
+    "vehicle->human": {
+      "from_concept": "vehicle",
+      "to_concept": "human",
+      "count": 1,
+      "mean_dt_ms": 120.0,
+      "mean_pace_hz": 0.12,
+      "context_tags": [
+        "courtyard_walkway",
+        "morning"
+      ],
+      "target_vector_mean": [
+        0.0,
+        0.037949,
+        0.074872,
+        0.0,
+        0.0,
+        0.175385,
+        0.249231,
+        0.0,
+        0.0,
+        0.150769,
+        0.178462,
+        0.0,
+        0.0,
+        0.066667,
+        0.066667,
+        0.0
+      ],
+      "probability": 0.05
+    },
+    "human->bird": {
+      "from_concept": "human",
+      "to_concept": "bird",
+      "count": 2,
+      "mean_dt_ms": 120.0,
+      "mean_pace_hz": 0.21,
+      "context_tags": [
+        "park_canopy",
+        "morning"
+      ],
+      "target_vector_mean": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.291089,
+        0.350495,
+        0.0,
+        0.0,
+        0.162376,
+        0.196039,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "probability": 0.1053
+    },
+    "bird->human": {
+      "from_concept": "bird",
+      "to_concept": "human",
+      "count": 1,
+      "mean_dt_ms": 120.0,
+      "mean_pace_hz": 0.12,
+      "context_tags": [
+        "courtyard_walkway",
+        "morning"
+      ],
+      "target_vector_mean": [
+        0.0,
+        0.062564,
+        0.050256,
+        0.0,
+        0.0,
+        0.224615,
+        0.2,
+        0.0,
+        0.0,
+        0.169231,
+        0.16,
+        0.0,
+        0.0,
+        0.066667,
+        0.066667,
+        0.0
+      ],
+      "probability": 0.037
+    }
+  },
+  "last_observation_by_origin": {
+    "desktop-6e34b18": {
+      "concept": "bird",
+      "specific_concept": "bird:flapping_flight",
+      "ts_ms": 1795340561998.2383
+    }
+  }
+}

@@ -409,7 +409,7 @@ def _run_python_fast(code_str: str, workdir: Path) -> tuple[int, str, str]:
         except Exception as exc:
             return 1, buf_out.getvalue().strip(), f"{type(exc).__name__}: {exc}"
 
-    proc = subprocess.run([sys.executable, "-c", code_str], cwd=str(workdir), capture_output=True, text=True, timeout=8.0)
+    proc = subprocess.run([sys.executable, "-c", code_str], cwd=str(workdir), capture_output=True, text=True, timeout=8.0, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
 
 
@@ -479,10 +479,12 @@ def _fast_c0d3r_direct_agent_turn(
     allow_admin: bool,
     wizard_endpoint: str,
     runtime_context: dict[str, Any] | None = None,
+    reset: bool = False,
 ) -> str | None:
     """Fast-path C0d3rV2 + W1z4rD agent execution (<15ms–350ms) for multi-turn
-    code memory, natural Lead cluster/git ops, file reads, workspace search,
-    domain software synthesis + live Python verification, and audited shell commands."""
+    code memory, task-stack switching (`A -> B -> A`), natural Lead cluster/git ops,
+    file reads, workspace search, domain software synthesis + live Python verification,
+    and audited shell commands."""
     import re
     import subprocess
 
@@ -490,6 +492,53 @@ def _fast_c0d3r_direct_agent_turn(
     if not raw:
         return None
     low = raw.lower()
+
+    if reset and session_key:
+        with _SESSION_STATE_LOCK:
+            _SESSION_CODE_STATE.pop(session_key, None)
+        try:
+            from tools.wizard_learning.codiblem_semantic_router import SessionTaskStackManager
+            SessionTaskStackManager.get_instance().reset_session(session_key)
+        except Exception:
+            pass
+
+    wants_explicit_bench_followup = any(
+        cue in low
+        for cue in (
+            "that last", "the last ", "previous module", "last module",
+            "last python", "what you just", "that module", "on it",
+        )
+    ) and any(act in low for act in ("benchmark", "lookup", "iteration"))
+
+    # 0a. Human-Natural Conversational Codiblem & Multi-Turn Task-Stack Router (`A -> B -> A`)
+    if not wants_explicit_bench_followup:
+        try:
+            from tools.wizard_learning.codiblem_semantic_router import resolve_conversational_codiblem_turn
+            cod_turn = resolve_conversational_codiblem_turn(
+                raw,
+                session_id=session_key,
+                workdir=workdir,
+                endpoint=wizard_endpoint,
+                reset=False,
+            )
+            if cod_turn is not None and cod_turn.get("answer"):
+                if cod_turn.get("code"):
+                    _remember_session_code(
+                        session_key,
+                        str(cod_turn.get("language") or "python"),
+                        str(cod_turn["code"]),
+                        saved_path=str(cod_turn.get("saved_path") or ""),
+                    )
+                _audit(
+                    "codiblem_agent_turn",
+                    session=session_key,
+                    archetype=cod_turn.get("archetype"),
+                    task_action=cod_turn.get("task_action"),
+                    stack_depth=cod_turn.get("stack_depth"),
+                )
+                return str(cod_turn["answer"])
+        except Exception:
+            pass
 
     # 0. Multi-turn stateful follow-up on the session's last generated module
     is_followup_ref = any(
@@ -558,19 +607,19 @@ def _fast_c0d3r_direct_agent_turn(
         if ("git" in low and any(w in low for w in ("commit", "commits", "log", "history", "landed", "recent"))) or re.search(
             r"\b(?:recent|latest|last)\s+(?:git\s+)?commits\b", low
         ):
-            proc = subprocess.run(["git", "log", "--oneline", "-n", "10"], cwd=str(workdir), capture_output=True, text=True, timeout=4.0)
+            proc = subprocess.run(["git", "log", "--oneline", "-n", "10"], cwd=str(workdir), capture_output=True, text=True, timeout=4.0, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             _audit("git_log_fast", session=session_key, return_code=proc.returncode)
             out_txt = (proc.stdout or proc.stderr or "").strip()
             badge = "✓ Exit 0" if proc.returncode == 0 else f"⚠ Exit {proc.returncode}"
             return f"**[C0d3rV2 Agent · Recent Git Commits (`{badge}`)]**\n\n```text\n{out_txt[:3000]}\n```"
         if "git" in low and any(w in low for w in ("status", "branch", "uncommitted", "working tree")):
-            proc = subprocess.run(["git", "status", "-sb"], cwd=str(workdir), capture_output=True, text=True, timeout=4.0)
+            proc = subprocess.run(["git", "status", "-sb"], cwd=str(workdir), capture_output=True, text=True, timeout=4.0, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             _audit("git_status_fast", session=session_key, return_code=proc.returncode)
             out_txt = (proc.stdout or proc.stderr or "").strip()
             badge = "✓ Exit 0" if proc.returncode == 0 else f"⚠ Exit {proc.returncode}"
             return f"**[C0d3rV2 Agent · Git Working Tree (`{badge}`)]**\n\n```text\n{out_txt[:3000]}\n```"
         if "git" in low and any(w in low for w in ("diff", "changed files", "what changed")):
-            proc = subprocess.run(["git", "show", "--stat", "--oneline", "-n", "3"], cwd=str(workdir), capture_output=True, text=True, timeout=4.0)
+            proc = subprocess.run(["git", "show", "--stat", "--oneline", "-n", "3"], cwd=str(workdir), capture_output=True, text=True, timeout=4.0, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             _audit("git_diff_fast", session=session_key, return_code=proc.returncode)
             out_txt = (proc.stdout or proc.stderr or "").strip()
             badge = "✓ Exit 0" if proc.returncode == 0 else f"⚠ Exit {proc.returncode}"
@@ -852,6 +901,7 @@ def run(
             allow_admin=allow_admin,
             wizard_endpoint=wizard_endpoint or "http://127.0.0.1:8090",
             runtime_context=runtime_context,
+            reset=reset,
         )
         if fast_ans is not None:
             return fast_ans

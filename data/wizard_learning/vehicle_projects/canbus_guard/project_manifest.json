@@ -1,0 +1,21 @@
+{
+  "project_slug": "canbus_guard",
+  "language": "python",
+  "last_instruction": "Work on project canbus_guard and add module crc_validator",
+  "updated_at_utc": "2026-11-22T09:23:00Z",
+  "files": [
+    "Cargo.toml",
+    "README.md",
+    "features/work_on_project_canbus_guard_and.py",
+    "src/lib.rs"
+  ],
+  "verifications": [
+    {
+      "file": "features/work_on_project_canbus_guard_and.py",
+      "verified": true,
+      "language": "python",
+      "check": "Python AST parse OK"
+    }
+  ],
+  "all_verified": true
+}

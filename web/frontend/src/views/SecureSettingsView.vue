@@ -118,6 +118,62 @@
       <p class="caption">{{ t('settings.auto_scroll_hint') }}</p>
     </section>
 
+    <section class="panel hybrid-storage-panel">
+      <header>
+        <div>
+          <h2>Hybrid cloud storage</h2>
+          <p>Control GCS cold reads and incremental sync. Local SQLite remains the active transactional store.</p>
+        </div>
+        <button type="button" class="btn ghost" @click="loadHybridSettings" :disabled="hybridBusy">
+          {{ hybridBusy ? 'Saving…' : 'Refresh status' }}
+        </button>
+      </header>
+
+      <div v-if="hybridLoadError" class="hybrid-message error">{{ hybridLoadError }}</div>
+      <div class="hybrid-status-grid">
+        <article class="hybrid-status-card">
+          <small>GCS configuration</small>
+          <strong :class="hybridStatus.gcs_configured ? 'good' : 'needs-work'">
+            {{ hybridStatus.gcs_configured ? 'Configured' : 'Not configured in this app process' }}
+          </strong>
+        </article>
+        <article class="hybrid-status-card">
+          <small>Change capture</small>
+          <strong :class="hybridStatus.capture_trigger_count ? 'good' : 'needs-work'">
+            {{ hybridStatus.capture_tables || 0 }} tables / {{ hybridStatus.capture_trigger_count || 0 }} triggers
+          </strong>
+        </article>
+        <article class="hybrid-status-card">
+          <small>Scheduled sync</small>
+          <strong class="needs-work">{{ hybridStatus.scheduler_installed ? 'Installed' : 'Not installed' }}</strong>
+        </article>
+      </div>
+
+      <label class="switch-row hybrid-switch">
+        <input type="checkbox" v-model="hybridStorage.cloud_sync_enabled"
+               :disabled="hybridBusy || !hybridCanManage" @change="saveHybridSettings" />
+        <span>Allow incremental cloud sync</span>
+      </label>
+      <p class="caption">This policy permits the sync utility and trigger installer. It does not run a scheduler; status above shows whether capture and scheduling are actually active.</p>
+
+      <label class="switch-row hybrid-switch">
+        <input type="checkbox" v-model="hybridStorage.cloud_snapshot_reads_enabled"
+               :disabled="hybridBusy || !hybridCanManage" @change="saveHybridSettings" />
+        <span>Read archived snapshots from GCS when local history is missing</span>
+      </label>
+      <p class="caption">Local records take precedence. This only affects organism snapshot reads and requires GCS credentials in the running app process.</p>
+
+      <label class="switch-row hybrid-switch muted-switch">
+        <input type="checkbox" :checked="false" disabled />
+        <span>Delete local data after cloud verification</span>
+      </label>
+      <p class="caption">Locked until a restore drill, complete change capture, and a verified cache-eviction path are available. No local rows are deleted by these controls.</p>
+
+      <div v-if="hybridSaveError" class="hybrid-message error">{{ hybridSaveError }}</div>
+      <div v-else-if="hybridSaved" class="hybrid-message success">Storage policy saved.</div>
+      <p v-if="!hybridCanManage" class="caption">Administrator access is required to change these settings.</p>
+    </section>
+
     <div v-if="showCreate" class="modal-backdrop" @click.self="cancel">
       <div class="modal-card wide">
         <header>
@@ -206,6 +262,7 @@ import { useSecureSettingsStore } from '@/stores/secureSettings';
 import { useUiSettingsStore } from '@/stores/uiSettings';
 import TradingStartupWizard from '@/components/TradingStartupWizard.vue';
 import { t } from '@/i18n';
+import { fetchHybridStorageSettings, updateHybridStorageSettings } from '@/api';
 
 const store = useSecureSettingsStore();
 const uiSettings = useUiSettingsStore();
@@ -218,6 +275,21 @@ const wizardSaving = reactive<Record<string, boolean>>({});
 const wizardErrors = reactive<Record<string, string>>({});
 const revealVisible = reactive<Record<number, boolean>>({});
 const revealValues = reactive<Record<number, string>>({});
+const hybridStorage = reactive({
+  cloud_sync_enabled: false,
+  cloud_snapshot_reads_enabled: false,
+});
+const hybridStatus = reactive({
+  gcs_configured: false,
+  capture_trigger_count: 0,
+  capture_tables: 0,
+  scheduler_installed: false,
+});
+const hybridCanManage = ref(false);
+const hybridBusy = ref(false);
+const hybridSaved = ref(false);
+const hybridSaveError = ref('');
+const hybridLoadError = ref('');
 const form = reactive({
   name: '',
   category: 'Default',
@@ -233,7 +305,43 @@ const importForm = reactive({
 onMounted(() => {
   refresh();
   uiSettings.load();
+  void loadHybridSettings();
 });
+
+async function loadHybridSettings() {
+  hybridBusy.value = true;
+  hybridLoadError.value = '';
+  try {
+    const result = await fetchHybridStorageSettings();
+    Object.assign(hybridStorage, result.settings || {});
+    Object.assign(hybridStatus, result.status || {});
+    hybridCanManage.value = Boolean(result.can_manage);
+  } catch (error: any) {
+    hybridLoadError.value = error?.response?.data?.detail || error?.message || 'Could not load hybrid storage settings.';
+  } finally {
+    hybridBusy.value = false;
+  }
+}
+
+async function saveHybridSettings() {
+  const previous = await fetchHybridStorageSettings().catch(() => null);
+  hybridBusy.value = true;
+  hybridSaved.value = false;
+  hybridSaveError.value = '';
+  try {
+    const result = await updateHybridStorageSettings({ ...hybridStorage });
+    Object.assign(hybridStorage, result.settings || {});
+    Object.assign(hybridStatus, result.status || {});
+    hybridCanManage.value = Boolean(result.can_manage);
+    hybridSaved.value = true;
+    window.setTimeout(() => { hybridSaved.value = false; }, 2500);
+  } catch (error: any) {
+    if (previous?.settings) Object.assign(hybridStorage, previous.settings);
+    hybridSaveError.value = error?.response?.data?.detail || error?.message || 'Could not save hybrid storage settings.';
+  } finally {
+    hybridBusy.value = false;
+  }
+}
 
 type WizardStep = {
   id: string;
@@ -721,5 +829,62 @@ function clearWizardStep(step: WizardStep) {
   margin: 0;
   color: #fca5a5;
   font-size: 0.85rem;
+}
+
+.hybrid-storage-panel {
+  border-color: rgba(56, 189, 248, 0.28);
+}
+
+.hybrid-status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 0.7rem;
+  margin: 0.8rem 0 1rem;
+}
+
+.hybrid-status-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.8rem;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 12px;
+  background: rgba(8, 15, 26, 0.55);
+}
+
+.hybrid-status-card small {
+  color: #94a3b8;
+}
+
+.hybrid-status-card .good {
+  color: #86efac;
+}
+
+.hybrid-status-card .needs-work {
+  color: #fcd34d;
+}
+
+.hybrid-switch {
+  margin-top: 0.8rem;
+}
+
+.muted-switch {
+  opacity: 0.65;
+}
+
+.hybrid-message {
+  margin: 0.5rem 0;
+  padding: 0.65rem 0.8rem;
+  border-radius: 10px;
+}
+
+.hybrid-message.error {
+  color: #fecaca;
+  background: rgba(127, 29, 29, 0.28);
+}
+
+.hybrid-message.success {
+  color: #bbf7d0;
+  background: rgba(20, 83, 45, 0.3);
 }
 </style>

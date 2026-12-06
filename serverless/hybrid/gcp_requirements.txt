@@ -1,0 +1,5 @@
+functions-framework==3.10.2
+google-cloud-storage==3.17.1
+kyber-py==1.2.0
+argon2-cffi==25.1.0
+cryptography==49.0.0

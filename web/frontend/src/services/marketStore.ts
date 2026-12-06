@@ -1,12 +1,12 @@
 /**
- * Shared market data — Parquet from S3, searched locally with AllezORM.
+ * Shared market data — Parquet from cloud object storage, searched locally with AllezORM.
  *
  * Market data is shared across all accounts (the price of WETH at a given
  * second is not per-user), so it is cached aggressively and carries no
  * account filter. This is the read path that pairs with
  * `serverless/hybrid/market_store.py`.
  *
- *     S3: database/market/<table>/<YYYY-MM>.parquet   (columnar, zstd)
+ *     Cloud: database/market/<table>/<YYYY-MM>.parquet   (columnar, zstd)
  *          |  fetched once per month-partition, then cached
  *          v
  *     AllezORM / IndexedDB    <- the search tier: SQL over local rows
@@ -47,6 +47,7 @@ export interface BlobIndexEntry {
   ts: number;
   bytes: number;
   raw_bytes: number;
+  blob_sha256?: string;
 }
 
 /** Local SQLite schema per market table, created on demand. */
@@ -72,17 +73,23 @@ const MARKET_SCHEMAS: Record<string, string> = {
     id INTEGER PRIMARY KEY, ts REAL, scope TEXT, topic TEXT,
     severity TEXT, message TEXT, recommendation TEXT, meta TEXT)`,
   organism_snapshots_index: `CREATE TABLE IF NOT EXISTS organism_snapshots_index (
-    id TEXT PRIMARY KEY, ts REAL, bytes INTEGER, raw_bytes INTEGER)`,
+    id TEXT PRIMARY KEY, ts REAL, bytes INTEGER, raw_bytes INTEGER,
+    blob_sha256 TEXT)`,
 };
 
 /** Tracks which partitions are already loaded, so a reload is not a refetch. */
 const LOADED_KEY = 'ccu.market.loaded';
 
+const hybridApiBase = (import.meta.env.VITE_HYBRID_API_BASE || '').replace(/\/$/, '');
+const MARKET_API_BASE = hybridApiBase
+  ? `${hybridApiBase}/market`
+  : '/api/market';
+
 export class MarketStore {
   private orm: AllezORM | null = null;
   private loaded = new Set<string>();
 
-  constructor(private readonly base: string = '/api/market') {}
+  constructor(private readonly base: string = MARKET_API_BASE) {}
 
   async init(): Promise<void> {
     this.orm = await AllezORM.init({
@@ -91,6 +98,12 @@ export class MarketStore {
         table, createSQL,
       })),
     });
+    // Existing browser databases predate the optional content digest column.
+    // Add it in place so users keep their cached snapshot index.
+    try {
+      await this.db().exec(
+        'ALTER TABLE organism_snapshots_index ADD COLUMN blob_sha256 TEXT');
+    } catch { /* the column already exists */ }
     try {
       const raw = localStorage.getItem(LOADED_KEY);
       if (raw) this.loaded = new Set(JSON.parse(raw));
@@ -211,7 +224,7 @@ export class MarketStore {
    * the only reason this table is usable in a browser at all.
    */
   async loadSnapshotIndex(): Promise<number> {
-    const tag = 'organism_snapshots:index';
+    const tag = 'organism_snapshots:index:v2';
     if (this.loaded.has(tag)) {
       const [{ n }] = await this.query<{ n: number }>(
         'SELECT COUNT(*) AS n FROM organism_snapshots_index');
@@ -241,8 +254,12 @@ export class MarketStore {
   }
 
   /** Fetch one snapshot payload on demand. */
-  async snapshot(id: string): Promise<any | null> {
-    const res = await fetch(`${this.base}/organism_snapshots/blob/${id}`, {
+  async snapshot(id: string, sha256?: string): Promise<any | null> {
+    if (sha256 && !/^[0-9a-f]{64}$/.test(sha256)) {
+      throw new Error('Invalid snapshot content digest');
+    }
+    const digestPath = sha256 ? `/${sha256}` : '';
+    const res = await fetch(`${this.base}/organism_snapshots/blob/${encodeURIComponent(id)}${digestPath}`, {
       credentials: 'include',
     });
     return res.ok ? res.json() : null;

@@ -164,8 +164,11 @@ class UniswapV3Local:
     """
 
     def __init__(self, w3_provider_callable):
-        # callable like: lambda ch: bridge._rb__w3(ch)
-        self._w3 = w3_provider_callable
+        # callable like: lambda ch: bridge._rb__w3(ch) or a Web3 instance
+        if callable(w3_provider_callable):
+            self._w3 = w3_provider_callable
+        else:
+            self._w3 = lambda ch: w3_provider_callable
 
     # -------------------------- utils --------------------------
     def _dbg(self, *a):

@@ -126,6 +126,12 @@ class SmartStorage:
     def client(self):
         """Lazy so importing this module never requires credentials."""
         if self._client is None:
+            if (os.getenv("HYBRID_STORAGE_PROVIDER", "s3")
+                    .strip().lower() == "gcs"):
+                from serverless.hybrid.gcs_s3_compat import GCSClientCompat
+
+                self._client = GCSClientCompat()
+                return self._client
             import boto3
             from botocore.config import Config
 
@@ -206,13 +212,30 @@ class SmartStorage:
         """
         key = f"{BASE_PREFIX}/{table}/total.txt"
         for attempt in range(8):
-            raw = self.get_text(key)
+            generation = None
+            if getattr(self.client, "is_gcs", False):
+                try:
+                    current_object = self.client.get_object(
+                        Bucket=self.bucket, Key=key)
+                    raw = current_object["Body"].read().decode("utf-8").strip()
+                    generation = current_object["Generation"]
+                except Exception as exc:  # noqa: BLE001
+                    if not _is_missing(exc):
+                        raise
+                    raw = None
+            else:
+                raw = self.get_text(key)
             current = int(raw) if (raw or "").isdigit() else 0
             nxt = current + 1
             try:
-                # IfNoneMatch makes the very first write conditional, so two
-                # cold starts cannot both initialise the counter to 1.
-                extra = {"IfNoneMatch": "*"} if current == 0 else {}
+                # GCS uses generation match for atomic increments. The first
+                # writer requires generation zero; subsequent writes compare
+                # against the generation read with the counter value.
+                if getattr(self.client, "is_gcs", False):
+                    extra = {"IfGenerationMatch": generation or 0}
+                else:
+                    # IfNoneMatch makes the first S3 write conditional.
+                    extra = {"IfNoneMatch": "*"} if current == 0 else {}
                 self.client.put_object(
                     Bucket=self.bucket, Key=key, Body=str(nxt).encode(),
                     ContentType="text/plain", **extra,
@@ -331,11 +354,18 @@ class SmartStorage:
 
 
 def _is_missing(exc: Exception) -> bool:
-    """True for the several ways S3/botocore spell 'not found'."""
-    code = getattr(exc, "response", {}).get("Error", {}).get("Code", "")
+    """True for the several ways S3/botocore and GCS spell 'not found'."""
+    response = getattr(exc, "response", None)
+    code = ""
+    if isinstance(response, dict):
+        code = response.get("Error", {}).get("Code", "")
+    elif getattr(response, "status_code", None) == 404:
+        return True
     if code in {"NoSuchKey", "404", "NotFound"}:
         return True
-    return type(exc).__name__ in {"NoSuchKey", "NoSuchBucket"}
+    if getattr(exc, "code", None) == 404:
+        return True
+    return type(exc).__name__ in {"NoSuchKey", "NoSuchBucket", "NotFound"}
 
 
 _INSTANCE: SmartStorage | None = None

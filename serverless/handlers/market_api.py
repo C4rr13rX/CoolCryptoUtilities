@@ -47,6 +47,7 @@ logging.getLogger().setLevel(os.getenv("DJANGO_LOG_LEVEL", "INFO"))
 
 _MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 # How long a presigned partition URL stays valid. Long enough for a slow
 # connection to finish a multi-MB download, short enough that a leaked URL
@@ -152,7 +153,10 @@ def lambda_handler(event, context):
         if action == "blob" and table in BLOB_TABLES:
             if not rest or not _ID_RE.match(rest[0]):
                 return _respond(400, {"error": "invalid blob id"})
-            payload = store.read_blob(table, rest[0])
+            if len(rest) > 2 or (len(rest) == 2 and not _SHA256_RE.fullmatch(rest[1])):
+                return _respond(400, {"error": "invalid blob digest"})
+            digest = rest[1] if len(rest) == 2 else None
+            payload = store.read_blob(table, rest[0], sha256=digest)
             if payload is None:
                 return _respond(404, {"error": "not found"})
             return _respond(200, payload)

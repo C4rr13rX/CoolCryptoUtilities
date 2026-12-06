@@ -396,7 +396,15 @@ class HistoricalDataLoader:
         path = self._disk_cache_path(cache_key)
         meta_path = self._disk_cache_meta_path(cache_key)
         if not path.exists() or not meta_path.exists():
-            return None
+            try:
+                from serverless.hybrid.gcs_dataset_cache import is_cloud_cache_enabled, ensure_hydrated
+                if is_cloud_cache_enabled():
+                    digest = hashlib.sha1(repr(cache_key).encode("utf-8")).hexdigest()
+                    ensure_hydrated(digest, self._disk_cache_dir)
+            except Exception as exc:
+                log_message("data_loader", f"cloud dataset cache hydration failed: {exc}", severity="warning")
+            if not path.exists() or not meta_path.exists():
+                return None
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             if int(meta.get("version", 0)) != self._disk_cache_version:

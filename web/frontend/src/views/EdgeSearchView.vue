@@ -376,15 +376,25 @@ const busy = ref(false);
 const notice = ref('');
 const chainFilter = ref('');
 
-const cfg = ref<any>({ enabled: true, research_agent: 'agy_research', clip_usd: 2.0 });
-const runtime = ref<any>({ workers_running: false, evaluations_per_min: 0, agy_cli_available: true });
-const corpus = ref<any>({ chains_loaded: {}, total_pairs_loaded: 0, total_bars_loaded: 0, supported_chains: [] });
-const counts = ref<any>({ profitable_findings: 0, complete_no_profit_skipped: 0, promoted_to_pipeline: 0 });
-const skippedMention = ref<any>({ note: '', by_collection: [] });
-const workers = ref<any[]>([]);
-const recentSplits = ref<any[]>([]);
-const findings = ref<any[]>([]);
-const agentPasses = ref<any[]>([]);
+function getSavedStatus() {
+  try {
+    const raw = typeof window !== 'undefined' ? localStorage.getItem('edgeforge_last_status') : null;
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+const saved = getSavedStatus();
+
+const cfg = ref<any>(saved?.config || { enabled: true, research_agent: 'agy_research', clip_usd: 2.0 });
+const runtime = ref<any>(saved?.runtime || { workers_running: false, evaluations_per_min: 0, agy_cli_available: true });
+const corpus = ref<any>(saved?.corpus || { chains_loaded: {}, total_pairs_loaded: 0, total_bars_loaded: 0, supported_chains: [] });
+const counts = ref<any>(saved?.counts || { profitable_findings: 0, complete_no_profit_skipped: 0, promoted_to_pipeline: 0 });
+const skippedMention = ref<any>(saved?.skipped_mention || { note: '', by_collection: [] });
+const workers = ref<any[]>(saved?.workers || []);
+const recentSplits = ref<any[]>(saved?.recent_splits || []);
+const findings = ref<any[]>(saved?.findings || []);
+const agentPasses = ref<any[]>(saved?.research_agent_passes || []);
 
 const form = ref<any>({
   enabled: true,
@@ -395,6 +405,7 @@ const form = ref<any>({
   min_oos_trades: 12,
   min_holdout_t_stat: 1.65,
   stale_generations_limit: 4,
+  ...(saved?.config || {}),
 });
 
 const filteredFindings = computed(() => {
@@ -434,6 +445,11 @@ async function load() {
   try {
     const status = await getJSON('/status/');
     if (status) {
+      try {
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('edgeforge_last_status', JSON.stringify(status));
+        }
+      } catch {}
       cfg.value = status.config || {};
       runtime.value = status.runtime || {};
       corpus.value = status.corpus || {};

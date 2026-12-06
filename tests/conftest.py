@@ -43,6 +43,7 @@ def pytest_configure(config):
     os.environ["DJANGO_DB_VENDOR"] = "sqlite"
     os.environ["TRADING_DB_VENDOR"] = "sqlite"
     os.environ["ALLOW_SQLITE_FALLBACK"] = "1"
+    os.environ.setdefault("WIZARD_AGENT_UNLOCKED", "0")
 
     # And the SAME isolation for the trading store, which this function has
     # always given Django and never given the one database that matters.

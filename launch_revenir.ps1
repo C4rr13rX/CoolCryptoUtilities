@@ -91,12 +91,17 @@ function Start-DetachedProcess {
     $envPrefix = if ($envPairs.Count -gt 0) { ($envPairs -join " && ") + " && " } else { "" }
     $cmdInner = "${envPrefix}cd /d `"$WorkingDirectory`" && `"$FilePath`" $quotedArgs"
     if ($RedirectStandardOutput) { $cmdInner += " >> `"$RedirectStandardOutput`"" }
-    if ($RedirectStandardError)  { $cmdInner += " 2>> `"$RedirectStandardError`"" }
-    $cmdLine = "cmd.exe /c `"$cmdInner`""
+    if ($RedirectStandardError) {
+        if ($RedirectStandardError -eq $RedirectStandardOutput) {
+            $cmdInner += " 2>&1"
+        } else {
+            $cmdInner += " 2>> `"$RedirectStandardError`""
+        }
+    }
     try {
         $startup = ([wmiclass]"Win32_ProcessStartup").CreateInstance()
-        $startup.ShowWindow = 0  # SW_HIDE
-        $res = ([wmiclass]"Win32_Process").Create($cmdLine, $WorkingDirectory, $startup)
+        $startup.ShowWindow = 0  # SW_HIDE -> spawns conhost.exe 0x4 (headless) via WmiPrvSE outside caller job
+        $res = ([wmiclass]"Win32_Process").Create("cmd.exe /d /s /c `"$cmdInner`"", $WorkingDirectory, $startup)
         if ($res.ReturnValue -eq 0) {
             return [int]$res.ProcessId
         }
@@ -110,7 +115,9 @@ function Start-DetachedProcess {
     }
     if ($ArgumentList)           { $spParams["ArgumentList"]           = $ArgumentList }
     if ($RedirectStandardOutput) { $spParams["RedirectStandardOutput"] = $RedirectStandardOutput }
-    if ($RedirectStandardError)  { $spParams["RedirectStandardError"]  = $RedirectStandardError }
+    if ($RedirectStandardError -and $RedirectStandardError -ne $RedirectStandardOutput) {
+        $spParams["RedirectStandardError"] = $RedirectStandardError
+    }
     $p = Start-Process @spParams
     return $p.Id
 }
@@ -146,8 +153,9 @@ $brainStarter = "$brainProject\start_node.ps1"
 # node is not running or when a newer release build exists on disk.
 $brainProc = Find-Process "w1z4rd_node"
 $brainListening = (Test-Port $brainPort) -or ($null -ne (Get-NetTCPConnection -LocalPort $brainPort -ErrorAction SilentlyContinue | Where-Object { $_.State -eq "Listen" -or ($_.RemotePort -eq 0 -and $_.OwningProcess -gt 0) }))
-if ($brainProc -and -not $brainListening) {
-    Write-Host "  pid=$($brainProc.Id) is running but NOT listening on :$brainPort -- restarting it"
+$brainAgeMinutes = if ($brainProc -and $brainProc.StartTime) { ((Get-Date) - $brainProc.StartTime).TotalMinutes } else { 999 }
+if ($brainProc -and -not $brainListening -and $brainAgeMinutes -ge 30) {
+    Write-Host "  pid=$($brainProc.Id) is running for $([math]::Round($brainAgeMinutes,1))m but NOT listening on :$brainPort -- restarting it"
     Stop-Process -Id $brainProc.Id -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 2
     $brainProc = $null
@@ -166,6 +174,8 @@ if (-not $brainProc -and (Test-Path $brainRelease)) {
 if ($brainProc -and $brainListening) {
     $rssGb = [math]::Round($brainProc.WorkingSet64 / 1GB, 2)
     Write-Host "  already running -- pid=$($brainProc.Id) RSS=${rssGb}GB, serving :$brainPort"
+} elseif ($brainProc) {
+    Write-Host "  already warming up -- pid=$($brainProc.Id) ($([math]::Round($brainAgeMinutes,1))m elapsed); skipping duplicate launch"
 } elseif (Test-Path $brainStarter) {
     Write-Host "  starting via start_node.ps1 (background, non-blocking)..."
     Start-DetachedProcess -FilePath "powershell.exe" `
@@ -182,6 +192,26 @@ if ($brainProc -and $brainListening) {
     Write-Host "  WARN: start_node.ps1 not found at $brainStarter (skipping brain)"
 }
 
+# -- 1b. Senior Software Engineer brain (72.2M terminals on :18096) --------
+
+$seniorPort = 18096
+$seniorListening = (Test-Port $seniorPort) -or ($null -ne (Get-NetTCPConnection -LocalPort $seniorPort -ErrorAction SilentlyContinue | Where-Object { $_.State -eq 'Listen' -or ($_.RemotePort -eq 0 -and $_.OwningProcess -gt 0) }))
+$seniorCmd = "$brainProject\scripts\run_programming_brain_service.cmd"
+
+if ($seniorListening) {
+    Write-Host "  Senior software engineer brain already running on :$seniorPort"
+} elseif (Test-Path $seniorCmd) {
+    Write-Host '  starting Senior Software Engineer brain (72.2M terminals)...'
+    Start-DetachedProcess -FilePath "cmd.exe" `
+        -ArgumentList @("/c", $seniorCmd) `
+        -WorkingDirectory $brainProject | Out-Null
+    if (Wait-Port $seniorPort "senior_brain" 10) {
+        Write-Host "  senior brain online on :$seniorPort"
+    } else {
+        Write-Host "  senior brain booting in background on :$seniorPort"
+    }
+}
+
 # -- 2. R3V3N!R web panel + EdgeForge 3-worker GA --------------------------
 
 Write-Host "[2/8] R3V3N!R web panel + EdgeForge GA workers"
@@ -191,8 +221,8 @@ $env:WAITRESS_THREADS            = "$threads"
 $env:EDGEFORGE_AUTOSTART         = "1"
 $env:BRANDDOZER_SESSION_PROVIDER = "agy"
 $env:PRIMARY_WALLET              = $primaryWallet
-if (Test-Port $panelPort) {
-    Write-Host "  already running on :$panelPort"
+if ((Test-Port $panelPort) -or (Find-PythonProcess "run_waitress.py")) {
+    Write-Host "  already running or warming up on :$panelPort"
 } else {
     Write-Host "  starting Waitress Django server ($threads threads)..."
     Start-DetachedProcess -FilePath $python `
@@ -289,7 +319,7 @@ if ($evolutionProc) {
     New-Item -ItemType Directory -Force $evolutionState | Out-Null
     Write-Host "  starting persistent RAM-aware supervisor..."
     Start-DetachedProcess -FilePath $evolutionPython `
-        -ArgumentList @("-u",$evolutionWatchdog,"--python",$evolutionPython,"--service",$evolutionScript,"--state-dir",$evolutionState,"--min-free-memory-gb","3.5","--memory-poll-seconds","15","--restart-delay-seconds","30","--","--population","8","--workers","1","--brain-gate-every","1","--test-days","28") `
+        -ArgumentList @("-u",$evolutionWatchdog,"--python",$evolutionPython,"--service",$evolutionScript,"--state-dir",$evolutionState,"--min-free-memory-gb","6.0","--memory-poll-seconds","15","--restart-delay-seconds","30","--","--population","8","--workers","1","--brain-gate-every","1","--test-days","28") `
         -WorkingDirectory $brainProject `
         -RedirectStandardOutput "$evolutionState\supervisor.stdout.log" `
         -RedirectStandardError  "$evolutionState\supervisor.stderr.log" | Out-Null
@@ -383,6 +413,28 @@ if ($supProc) {
     }
 }
 
+# -- 9. Guardian autonomous recovery agent ----------------------------------
+
+Write-Host "[9/9] Guardian autonomous recovery daemon"
+$guardianProc = Find-PythonProcess "monitoring_guardian\guardian.py"
+if ($guardianProc) {
+    Write-Host "  already running -- pid=$(@($guardianProc)[0].ProcessId)"
+} else {
+    Write-Host "  starting Guardian recovery daemon..."
+    $guardianLog = Join-Path $logsDir "services\guardian.log"
+    Start-DetachedProcess -FilePath $python `
+        -ArgumentList @("-X","utf8","-u","monitoring_guardian\guardian.py") `
+        -WorkingDirectory $projectRoot `
+        -RedirectStandardOutput $guardianLog `
+        -RedirectStandardError  $guardianLog | Out-Null
+    Start-Sleep -Seconds 2
+    $guardianProc = Find-PythonProcess "monitoring_guardian\guardian.py"
+    if ($guardianProc) {
+        Write-Host "  started -- pid=$(@($guardianProc)[0].ProcessId)"
+    } else {
+        Write-Host "  WARN: Guardian daemon did not appear in process list"
+    }
+}
 # -- open the panel --------------------------------------------------------
 
 if (-not $env:REVENIR_SKIP_BROWSER) {

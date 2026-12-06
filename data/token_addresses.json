@@ -11,9 +11,9 @@
       "ts": 1788325720.4788759
     },
     "AERO": {
-      "address": "0x940181a94a35a4569e4529a3cdfb74e38fd98631",
+      "address": "0x3f5bf3edac59d650d8fdf9657a71f2f904a3a4ee",
       "source": "geckoterminal",
-      "ts": 1794071511.5807831
+      "ts": 1796511042.858544
     },
     "USDC": {
       "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
@@ -751,9 +751,9 @@
       "ts": 1793441858.7902255
     },
     "ANTHROPIC": {
-      "address": "0xf7b9cf4dab32ce42f1e08c05f561ccc0e7b44cea",
+      "address": "0xbc6066ccd5a9b3e23688b49a64de55f8396b26fb",
       "source": "geckoterminal",
-      "ts": 1793475403.1439774
+      "ts": 1795112567.9932756
     },
     "CDXR": {
       "address": "0x40aaf75454036bed56f3266ccf18f6b7befd6aca",
@@ -794,6 +794,96 @@
       "address": "0x0bddfa9a0a1eb326593262c7af47ee091db9cb70",
       "source": "geckoterminal",
       "ts": 1793815999.9553387
+    },
+    "TEVA": {
+      "address": "0x00309d634d11541b857f927be91ad2f0bd78894c",
+      "source": "geckoterminal",
+      "ts": 1794110761.3684516
+    },
+    "CLAUDE": {
+      "address": "0x26a2e7af0f5f2c841406b3de4427253b0bac6b07",
+      "source": "geckoterminal",
+      "ts": 1794132441.1163647
+    },
+    "KNTQ": {
+      "address": "0xb80194e3868511b8f43e1d5d6e255cd9e7c3e7dd",
+      "source": "geckoterminal",
+      "ts": 1794168077.9107633
+    },
+    "\u725b\u903c": {
+      "address": "0x4f939955d0798dc9b1c06d04f79d0ed4048c2ebe",
+      "source": "geckoterminal",
+      "ts": 1794223969.5435553
+    },
+    "PONS": {
+      "address": "0x304b826a47a5e6cb2766ad9069f670651c9f847d",
+      "source": "geckoterminal",
+      "ts": 1794612141.0596185
+    },
+    "WPRL": {
+      "address": "0xc4917effcc5b04ccee5332af1e6760ee12a35930",
+      "source": "geckoterminal",
+      "ts": 1794612141.0596185
+    },
+    "SOGNI": {
+      "address": "0xe014d2a4da6e450f21b5050120d291e63c8940fd",
+      "source": "geckoterminal",
+      "ts": 1794644225.1300614
+    },
+    "VEIL": {
+      "address": "0x767a739d1a152639e9ea1d8c1bd55fdc5b217d7f",
+      "source": "geckoterminal",
+      "ts": 1794775388.7303658
+    },
+    "MSETH": {
+      "address": "0x7ba6f01772924a82d9626c126347a28299e98c98",
+      "source": "geckoterminal",
+      "ts": 1794848548.9610448
+    },
+    "INFI": {
+      "address": "0x9f4c76f421f47b3c234f841f477897f1d895177d",
+      "source": "geckoterminal",
+      "ts": 1794971944.3353717
+    },
+    "AX1": {
+      "address": "0x0947fb7076bfa307796f8fd533055f6016c6cccc",
+      "source": "geckoterminal",
+      "ts": 1794989149.7536328
+    },
+    "CHECK": {
+      "address": "0x9126236476efba9ad8ab77855c60eb5bf37586eb",
+      "source": "geckoterminal",
+      "ts": 1795215953.4466136
+    },
+    "PORTAL": {
+      "address": "0x0ffebc403f2d3dd9ea5501ca03916e98967acb2d",
+      "source": "geckoterminal",
+      "ts": 1795806743.330016
+    },
+    "DAILY": {
+      "address": "0x5ec98e5a4e663414da01bbd03d351c374183cccc",
+      "source": "geckoterminal",
+      "ts": 1795881758.9858994
+    },
+    "RIVER": {
+      "address": "0xda7ad9dea9397cffddae2f8a052b82f1484252b3",
+      "source": "geckoterminal",
+      "ts": 1796307506.955862
+    },
+    "ANTS": {
+      "address": "0xa87ee81b2c0bc659307ca2d9ffdc38514dd85263",
+      "source": "geckoterminal",
+      "ts": 1796562844.6757052
+    },
+    "MENTE": {
+      "address": "0x4cd9a847f39106e19a4e41aea8a232e915c82af5",
+      "source": "geckoterminal",
+      "ts": 1796511042.858544
+    },
+    "HYPE": {
+      "address": "0x15d0e0c55a3e7ee67152ad7e89acf164253ff68d",
+      "source": "geckoterminal",
+      "ts": 1796518425.7133408
     }
   }
 }

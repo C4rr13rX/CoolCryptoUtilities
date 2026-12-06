@@ -1015,6 +1015,12 @@ class WizardChatMessageView(View):
         if not text and not attachment_texts:
             return JsonResponse({"error": "No message content"}, status=400)
 
+        try:
+            from .agent_views import maybe_hot_reload_wizard_modules
+            maybe_hot_reload_wizard_modules()
+        except Exception:
+            pass
+
         # Rolling conversation context — prepended to the prompt so the
         # backend sees what we've been working on, what the active topic
         # is, and the last N turns verbatim.  Without this every /chat
@@ -1153,11 +1159,43 @@ class WizardChatMessageView(View):
         web_snippet = ""
 
         result = _build_answer(wizard_data, web_snippet, full_prompt)
-        from .eye_signal import response_eye_fields
+        from .eye_signal import normalize_eye_signal, response_eye_fields
         result.update(response_eye_fields(
             wizard_data,
             answer_matches_model=(result.get("answer") or "").strip() == (wizard_data.get("answer") or "").strip(),
         ))
+
+        # Match synced/saved sensory silhouettes against user query, wizard reply, and activated concepts
+        # so the Living 3D Eye immediately recalls the silhouette in its pupil + expression AND animates
+        # its genuine `silhouette-occupancy-4x4-v1` temporal trajectory when no native model-vector exists.
+        try:
+            from tools.wizard_learning.sensory_silhouette_manifold import SensorySilhouetteManifoldManager
+            sil_mgr = SensorySilhouetteManifoldManager.get_instance()
+            matched_silhouettes = sil_mgr.match_concepts_in_text_or_activations(
+                text,
+                result.get("answer") or "",
+                list(result.get("concepts") or wizard_data.get("activated_concepts") or []),
+            )
+            if matched_silhouettes:
+                cur_concepts = list(result.get("concepts") or [])
+                for m_entry in reversed(matched_silhouettes):
+                    c_name = str(m_entry.get("concept") or "").strip()
+                    if c_name and c_name not in cur_concepts:
+                        cur_concepts.insert(0, c_name)
+                result["concepts"] = cur_concepts
+
+                cur_sig = result.get("eye_signal")
+                if not isinstance(cur_sig, dict) or cur_sig.get("source") != "model-vector":
+                    primary_concept = str(matched_silhouettes[0]["concept"])
+                    sil_traj = sil_mgr.build_eye_signal_trajectory(primary_concept)
+                    if sil_traj:
+                        result["eye_signal"] = normalize_eye_signal({
+                            "eye_signal": sil_traj,
+                            "activated_concepts": cur_concepts,
+                        })
+        except Exception as sil_exc:
+            _logger.debug("Sensory silhouette recall skipped: %s", sil_exc)
+
         result["node_online"] = node_up
         for k in ("decoder", "integrated_confidence", "fabric_confidence", "eem_confidence", "confidence", "visual_features", "desktop_plan"):
             if k in wizard_data:

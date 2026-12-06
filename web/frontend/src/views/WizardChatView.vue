@@ -279,7 +279,7 @@
       </div>
       <div class="studio-deck-content">
         <WizardObservation @cue="eyeObservation = $event" />
-        <WizardSilhouetteStudio @changed="eyeAssociations = $event" />
+        <WizardSilhouetteStudio @changed="eyeAssociations = $event" @preview="studioPreviewAssociation = $event" />
         <WizardLearningPanel :brain-id="selectedBrainId" />
         <WizardClusterPanel :brain-id="selectedBrainId" />
         <WizardSelfPresentation :brain-id="selectedBrainId" :response="eyeMessage?.rawResponse?.self_design" :telemetry="sceneTelemetry" :playback="eyePlayback" :amplitude="eyeAmplitude" @design="selfDesign=$event" />
@@ -1193,7 +1193,7 @@ import WizardSelfPresentation from '@/components/WizardSelfPresentation.vue'
 import WizardObservation from '@/components/WizardObservation.vue'
 import WizardSilhouetteStudio from '@/components/WizardSilhouetteStudio.vue'
 import { readEyeSignal } from '@/utils/eyeSignal'
-import { readAssociations, matchAssociation } from '@/utils/eyeAssociations'
+import { readAssociations, matchAssociation, fetchSyncedAssociations, type EyeAssociation } from '@/utils/eyeAssociations'
 import type { ObservationCue } from '@/utils/observation'
 import WizardLearningPanel from '@/components/WizardLearningPanel.vue'
 import WizardClusterPanel from '@/components/WizardClusterPanel.vue'
@@ -1245,7 +1245,11 @@ const eyeObservation = ref<ObservationCue>()
 const inlineAnswerReviewed = ref<Record<string, boolean>>({})
 const uploadError = ref('')
 const eyeAssociations = ref(readAssociations())
-const eyeAssociation = computed(() => matchAssociation(eyeMessage.value?.concepts || [], eyeAssociations.value))
+const studioPreviewAssociation = ref<EyeAssociation>()
+const eyeAssociation = computed(() =>
+  studioPreviewAssociation.value
+  || matchAssociation(eyeMessage.value?.concepts || [], eyeAssociations.value),
+)
 const inputText       = ref('')
 const loading         = ref(false)
 const dragging        = ref(false)
@@ -2091,6 +2095,7 @@ onMounted(async () => {
   await loadChatBrains()
   if (!chatMounted) return
   checkNodeStatus()
+  refreshSyncedSilhouettes()
   fetchSettlingMetrics()
   fetchCognitiveState()
   fetchAnchoredMemories()
@@ -2141,7 +2146,14 @@ async function checkNodeStatus() {
     wizardStatus.value   = d
     if (d.cognitive_state) cognitiveState.value = d.cognitive_state
     if (d.anchored_memory) anchoredMemoryStats.value = d.anchored_memory
+    refreshSyncedSilhouettes()
   } catch { nodeOnline.value = false; nodeConnecting.value = false }
+}
+
+async function refreshSyncedSilhouettes() {
+  try {
+    eyeAssociations.value = await fetchSyncedAssociations()
+  } catch { /* keep cached localStorage associations */ }
 }
 
 async function loadChatBrains() {
@@ -2273,6 +2285,7 @@ async function sendMessage() {
     attachments: attachments.length ? attachments : undefined,
   })
 
+  studioPreviewAssociation.value = undefined
   inputText.value = ''; stagedFiles.value = []; loading.value = true
   await scrollToBottom(); autoResize()
 

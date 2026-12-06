@@ -70,6 +70,7 @@ def _maybe_generate_pair_index(chain: str, *, force_refresh: bool = False) -> bo
             [resolve_python_bin(), str(script)],
             env=env, check=False, capture_output=True, text=True,
             timeout=int(os.getenv("PAIR_INDEX_TIMEOUT_SEC", "1800")),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if result.returncode != 0:
             log_message(
@@ -283,7 +284,11 @@ def _run_download(chain: str, assignment_path: Path, *, collect_news: bool = Tru
                     break
             except Exception:
                 pass
-            proc = subprocess.Popen([resolve_python_bin(), str(script)], env=env)
+            proc = subprocess.Popen(
+                [resolve_python_bin(), str(script)],
+                env=env,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
             _wait_or_kill(proc, chain)
     except Exception as exc:
         log_message("download-worker", f"error running download2000 for {chain}: {exc}", severity="error")
@@ -350,6 +355,7 @@ def _kill_tree(pid: int) -> None:
                 ["taskkill", "/F", "/T", "/PID", str(pid)],
                 capture_output=True,
                 timeout=30,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         else:
             os.kill(pid, 9)

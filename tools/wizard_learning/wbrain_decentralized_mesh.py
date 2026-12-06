@@ -103,14 +103,21 @@ def pack_wbrain_v4_shard(
             continue
         rec_offset = HEADER_BYTES + len(body)
         neuron_offsets.append(rec_offset)
-        neuron_payload = json.dumps({
+        neuron_obj: Dict[str, Any] = {
             "question": q,
             "answer": a,
             "paraphrases": list(rec.get("paraphrases") or [])[:6],
             "category": str(rec.get("category") or rec.get("cat") or domain),
             "license": str(rec.get("license") or license_tag),
             "source_url": str(rec.get("source_url") or ""),
-        }, ensure_ascii=False).encode("utf-8")
+        }
+        if isinstance(rec.get("silhouette_association"), dict):
+            neuron_obj["silhouette_association"] = rec["silhouette_association"]
+        if isinstance(rec.get("part_variables"), dict):
+            neuron_obj["part_variables"] = rec["part_variables"]
+        if isinstance(rec.get("context_metadata"), dict):
+            neuron_obj["context_metadata"] = rec["context_metadata"]
+        neuron_payload = json.dumps(neuron_obj, ensure_ascii=False).encode("utf-8")
         pool_id = int(rec.get("pool_id", 1))
         body.extend(NEURON_MARKER)
         body.extend(struct.pack("<III", pool_id, idx, len(neuron_payload)))
@@ -445,6 +452,29 @@ class WbrainDecentralizedMeshManager:
                 })
                 ingested_count += 1
 
+        # Register any embedded sensory silhouettes into SensorySilhouetteManifoldManager for the 3D Eye!
+        silhouettes_imported = 0
+        domain_str = str(manifest.get("domain") or "").strip().lower()
+        has_sensory_records = domain_str.startswith("sensory") or any(
+            isinstance(r, dict)
+            and (
+                isinstance(r.get("silhouette_association"), dict)
+                or str(r.get("category") or "").lower() == "sensory_silhouette"
+                or isinstance(r.get("silhouette"), dict)
+            )
+            for r in records
+        )
+        if has_sensory_records:
+            try:
+                from .sensory_silhouette_manifold import SensorySilhouetteManifoldManager
+                silhouettes_imported = SensorySilhouetteManifoldManager.get_instance().ingest_from_wbrain_records(
+                    records,
+                    origin_node=peer_node_id,
+                    manifest=manifest,
+                )
+            except Exception:
+                silhouettes_imported = 0
+
         ts_unix = int(time.time())
         receipt_sig = self._sign_hex(f"{shard_id}|{self._node_id}|{payload_hash}|{ts_unix}".encode("utf-8"))
         receipt = {
@@ -487,6 +517,7 @@ class WbrainDecentralizedMeshManager:
             "ok": True,
             "manifest": manifest,
             "neurons_ingested": ingested_count,
+            "silhouettes_imported": silhouettes_imported,
             "replication_receipt": receipt,
             "testnet_settlement": tx,
         }

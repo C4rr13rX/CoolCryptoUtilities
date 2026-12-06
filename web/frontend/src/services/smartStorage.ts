@@ -41,6 +41,11 @@ export interface TableSpec {
 
 const DB_NAME = 'coolcrypto-hybrid.db';
 
+const hybridApiBase = (import.meta.env.VITE_HYBRID_API_BASE || '').replace(/\/$/, '');
+const HYBRID_API_BASE = hybridApiBase
+  ? `${hybridApiBase}/hybrid`
+  : '/api/hybrid';
+
 /** How long a locally cached table is trusted before revalidating. */
 const STALE_AFTER_MS = 30_000;
 
@@ -90,7 +95,7 @@ export class SmartStorage {
   }> = [];
 
   constructor(
-    private readonly apiBase: string = '/api/hybrid',
+    private readonly apiBase: string = HYBRID_API_BASE,
     private readonly authToken: () => string | null = () => null,
   ) {}
 

@@ -52,6 +52,14 @@ import random
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+from trading.genome.variance_engine import (
+    AdaptiveVarianceDrive,
+    IndefiniteDiscoveryArchive,
+    NoveltyVarianceSharing,
+    ProportionSnapshot,
+    ProportionStalenessDetector,
+)
+
 #: Generations without a real improvement before the first escape fires.
 #: Low, because the cheap escape costs almost nothing and a search that was
 #: not stuck loses only a few duplicate genomes by being nudged.
@@ -129,20 +137,29 @@ class StagnationMonitor:
     min_delta: float = DEFAULT_MIN_DELTA
     diversity_floor: float = DEFAULT_DIVERSITY_FLOOR
     max_widenings: int = DEFAULT_MAX_WIDENINGS
+    max_variance_escapes: int = 1
 
     best_fitness: float = float("-inf")
     best_genome: Optional[Any] = None
     stale_generations: int = 0
     widenings: int = 0
+    variance_escapes: int = 0
     restarts: int = 0
-    #: Every escape taken, in order, for the run record. A run that ends with
-    #: no champion must be able to say what it tried.
     history: List[Dict[str, Any]] = field(default_factory=list)
 
-    def observe(self, generation: int, population: Sequence[Any]) -> Dict[str, Any]:
+    staleness_detector: ProportionStalenessDetector = field(default_factory=ProportionStalenessDetector)
+    discovery_archive: IndefiniteDiscoveryArchive = field(default_factory=IndefiniteDiscoveryArchive)
+    novelty_sharing: NoveltyVarianceSharing = field(default_factory=NoveltyVarianceSharing)
+
+    def observe(
+        self,
+        generation: int,
+        population: Sequence[Any],
+        gene_space: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         """Fold in one generation. Returns the verdict for that generation.
 
-            {"action": "continue"|"immigrate"|"widen"|"restart",
+            {"action": "continue"|"variance_escape"|"immigrate"|"widen"|"restart",
              "stale": 7, "diversity": 0.29, "best": 0.0413, "reason": "..."}
 
         The caller applies the action. This never mutates the population,
@@ -165,27 +182,66 @@ class StagnationMonitor:
                     self.best_genome = genome
                     break
             self.stale_generations = 0
+            self.variance_escapes = 0
         else:
             self.stale_generations += 1
 
-        verdict = {"generation": generation, "action": "continue",
-                   "stale": self.stale_generations, "diversity": div,
-                   "best": self.best_fitness, "reason": ""}
+        # Check proportion staleness if gene_space is provided
+        stale_proportions = False
+        stale_snapshot: Optional[ProportionSnapshot] = None
+        if gene_space:
+            stale_snapshot = self.staleness_detector.analyze(generation, population, gene_space)
+            if stale_snapshot.is_stale:
+                stale_proportions = True
+            # Record explored cells in discovery archive
+            for g in population:
+                self.discovery_archive.record_cell(g, gene_space)
 
-        if improved or self.stale_generations < self.patience:
-            verdict["reason"] = ("improved to %.6f" % best if improved
-                                 else "stale %d/%d, still within patience"
-                                      % (self.stale_generations, self.patience))
+        verdict = {
+            "generation": generation,
+            "action": "continue",
+            "stale": self.stale_generations,
+            "diversity": div,
+            "best": self.best_fitness,
+            "reason": "",
+            "stale_dimensions": stale_snapshot.stale_dimensions if stale_snapshot else [],
+            "mean_variance": stale_snapshot.mean_variance if stale_snapshot else 0.0,
+            "feature_entropy": stale_snapshot.feature_entropy if stale_snapshot else 1.0,
+        }
+
+        # If improved and proportions are healthy, continue
+        if improved and not stale_proportions:
+            verdict["reason"] = "improved to %.6f" % best
             return verdict
 
-        # Stuck. Cheapest escape that fits the shape of the stuckness.
+        if not improved and not stale_proportions and self.stale_generations < self.patience:
+            verdict["reason"] = (
+                "stale %d/%d, still within patience" % (self.stale_generations, self.patience)
+            )
+            return verdict
+
+        # Stuck or caught in stale proportions.
+        if stale_proportions and stale_snapshot and self.variance_escapes < self.max_variance_escapes:
+            self.variance_escapes += 1
+            verdict["action"] = "variance_escape"
+            verdict["reason"] = (
+                "Stale proportions detected: %s. Initiating adaptive orthogonal variance kick (%d of %d)."
+                % (stale_snapshot.reason, self.variance_escapes, self.max_variance_escapes)
+            )
+            self.stale_generations = 0
+            self.staleness_detector.reset()
+            self.history.append(dict(verdict))
+            return verdict
+
+        # Standard diversity collapses
         if div < self.diversity_floor:
             verdict["action"] = "immigrate"
             verdict["reason"] = (
                 "%d generations without improvement and diversity %.2f is "
                 "below the %.2f floor: the population has collapsed onto one "
                 "point, so the duplicates are replaced with random immigrants"
-                % (self.stale_generations, div, self.diversity_floor))
+                % (self.stale_generations, div, self.diversity_floor)
+            )
         elif self.widenings < self.max_widenings:
             verdict["action"] = "widen"
             verdict["reason"] = (
@@ -193,30 +249,84 @@ class StagnationMonitor:
                 "the population is spread out and none of it is any good, so "
                 "the answer is not in this box -- widening the gene ranges "
                 "(widening %d of %d)"
-                % (self.stale_generations, div, self.widenings + 1,
-                   self.max_widenings))
+                % (self.stale_generations, div, self.widenings + 1, self.max_widenings)
+            )
         else:
             verdict["action"] = "restart"
             verdict["reason"] = (
                 "%d generations without improvement, diversity %.2f, and the "
                 "space has already been widened %d times: re-seeding from a "
                 "fresh population, keeping the best genome found"
-                % (self.stale_generations, div, self.widenings))
+                % (self.stale_generations, div, self.widenings)
+            )
 
-        # An escape resets the clock. Without this the monitor would fire an
-        # escape every single generation after the first one, and a run that
-        # immigrated once would immigrate forever instead of being given the
-        # patience to show whether the immigrants helped.
+        # An escape resets the clock.
         self.stale_generations = 0
         if verdict["action"] == "widen":
             self.widenings += 1
         elif verdict["action"] == "restart":
             self.restarts += 1
+            self.variance_escapes = 0
         self.history.append(dict(verdict))
         return verdict
 
 
 # ----------------------------------------------------------- the escapes --
+
+def escape_stale_proportions(
+    population: List[Any],
+    stale_dimensions: Sequence[str],
+    gene_space: Dict[str, Any],
+    rng: random.Random,
+    *,
+    archive: Optional[IndefiniteDiscoveryArchive] = None,
+    keep_elite: int = 2,
+    kick_strength: float = 0.35,
+) -> int:
+    """Escapes stale proportions by injecting heavy-tailed Cauchy kicks along
+
+    stagnant dimensions and targeting unvisited variance regimes indefinitely.
+    Replaces or perturbs non-elite genomes in population.
+    """
+    if not population or not gene_space:
+        return 0
+
+    count = 0
+    safe_elite = max(1, min(len(population), keep_elite))
+    non_elite_indices = list(range(safe_elite, len(population)))
+    if not non_elite_indices:
+        return 0
+
+    from trading.genome.ga import Genome
+
+    active_stale_dims = list(stale_dimensions) if stale_dimensions else list(gene_space.keys())
+
+    for idx in non_elite_indices:
+        target = population[idx]
+        # Half Cauchy orthogonal kicks along stale dimensions, half virgin archive vectors
+        if rng.random() < 0.6 and active_stale_dims:
+            new_g = AdaptiveVarianceDrive.perturb_stale_proportions(
+                target, active_stale_dims, gene_space, rng, kick_strength=kick_strength
+            )
+        elif archive is not None:
+            new_genes = archive.unvisited_target_vector(gene_space, rng)
+            new_id = "%012x" % rng.getrandbits(48)
+            new_g = Genome(
+                genes=new_genes,
+                genome_id=new_id,
+                generation=int(getattr(target, "generation", 0) or 0) + 1,
+            )
+        else:
+            from trading.genome.ga import random_genome
+            new_g = random_genome(rng, gene_space)
+
+        population[idx] = new_g
+        if archive is not None:
+            archive.record_cell(new_g, gene_space)
+        count += 1
+
+    return count
+
 
 def inject_immigrants(population: List[Any], rng: random.Random,
                       make_genome: Callable[[], Any], *,

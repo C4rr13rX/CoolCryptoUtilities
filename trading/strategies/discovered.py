@@ -459,7 +459,8 @@ class DiscoveredRuleStrategy(Strategy):
 
 
 def build_discovered_strategies() -> List[Strategy]:
-    """Every published rule that still clears the bar, as strategies.
+    """Every published rule that still clears the bar, plus the Vectorized
+    Promoted Edge Ensemble indexing all 194k+ promoted ventures.
 
     Returns an empty list when nothing has been discovered or nothing clears
     MIN_HOLDOUT_T -- which is the correct state for a system that has not yet
@@ -471,4 +472,12 @@ def build_discovered_strategies() -> List[Strategy]:
             strategies.append(DiscoveredRuleStrategy(record))
         except Exception:  # noqa: BLE001 - one bad record is not fatal
             continue
+
+    try:
+        from trading.strategies.promoted_ensemble import VectorizedPromotedEdgeEnsemble
+
+        strategies.append(VectorizedPromotedEdgeEnsemble())
+    except Exception:
+        pass
+
     return strategies

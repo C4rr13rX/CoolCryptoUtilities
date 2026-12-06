@@ -24,15 +24,28 @@ def graph_enabled() -> bool:
     return vendor == "kuzu" and kuzu is not None
 
 
+_GLOBAL_GRAPH_STORE: GraphStore | None = None
+
+
 class GraphStore:
     def __init__(self, path: Path | None = None) -> None:
         if kuzu is None:
             raise RuntimeError("kuzu not installed")
-        self.path = path or _graph_dir()
-        self.path.mkdir(parents=True, exist_ok=True)
-        self.db = kuzu.Database(str(self.path))
+        raw_path = path or _graph_dir()
+        if raw_path.is_dir() or not raw_path.suffix:
+            raw_path.mkdir(parents=True, exist_ok=True)
+            self.db_path = raw_path / "kuzu.db"
+        else:
+            raw_path.parent.mkdir(parents=True, exist_ok=True)
+            self.db_path = raw_path
+        self.path = raw_path
+        self.db = kuzu.Database(str(self.db_path))
         self.conn = kuzu.Connection(self.db)
         self._ensure_schema()
+
+    def close(self) -> None:
+        self.conn = None
+        self.db = None
 
     def _ensure_schema(self) -> None:
         statements = [
@@ -69,11 +82,28 @@ class GraphStore:
 
     def rebuild_from_django(self) -> bool:
         try:
+            import tempfile
             from django.utils import timezone
             from core.models import Equation, EquationLink, EquationVariable
             import pandas as pd
         except Exception:
             return False
+
+        def _safe_copy_df(table_name: str, df: pd.DataFrame) -> None:
+            if df.empty:
+                return
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False, encoding="utf-8") as tf:
+                tmp_path = Path(tf.name)
+            try:
+                df.to_csv(tmp_path, index=False)
+                self.conn.execute(f"COPY {table_name} FROM '{tmp_path.as_posix()}' (HEADER=true)")
+            finally:
+                if tmp_path.exists():
+                    try:
+                        tmp_path.unlink()
+                    except Exception:
+                        pass
+
         try:
             # Drop and recreate for a clean rebuild.
             for table in (
@@ -117,13 +147,13 @@ class GraphStore:
                 )
             if eq_rows:
                 df = pd.DataFrame(eq_rows)
-                self.conn.execute("COPY Equation FROM df")
+                _safe_copy_df("Equation", df)
 
             # --- Disciplines ---
             if disc_set:
                 disc_rows = [{"name": d} for d in disc_set]
                 df_disc = pd.DataFrame(disc_rows)
-                self.conn.execute("COPY Discipline FROM df_disc")
+                _safe_copy_df("Discipline", df_disc)
 
             # --- Variables ---
             var_rows = []
@@ -135,7 +165,7 @@ class GraphStore:
                 })
             if var_rows:
                 df_var = pd.DataFrame(var_rows)
-                self.conn.execute("COPY Variable FROM df_var")
+                _safe_copy_df("Variable", df_var)
 
             # --- Equation links ---
             link_rows = []
@@ -151,7 +181,7 @@ class GraphStore:
                 )
             if link_rows:
                 df_rel = pd.DataFrame(link_rows)
-                self.conn.execute("COPY EquationLink FROM df_rel")
+                _safe_copy_df("EquationLink", df_rel)
 
             # --- BelongsToDiscipline edges ---
             belongs_rows = []
@@ -161,7 +191,7 @@ class GraphStore:
                         belongs_rows.append({"FROM": str(eq.id), "TO": disc})
             if belongs_rows:
                 df_belongs = pd.DataFrame(belongs_rows)
-                self.conn.execute("COPY BelongsToDiscipline FROM df_belongs")
+                _safe_copy_df("BelongsToDiscipline", df_belongs)
 
             # --- UsesVariable edges ---
             uses_rows = []
@@ -172,7 +202,7 @@ class GraphStore:
                         uses_rows.append({"FROM": str(eq.id), "TO": var})
             if uses_rows:
                 df_uses = pd.DataFrame(uses_rows)
-                self.conn.execute("COPY UsesVariable FROM df_uses")
+                _safe_copy_df("UsesVariable", df_uses)
 
             return True
         except Exception:
@@ -336,12 +366,26 @@ class GraphStore:
 
 
 def get_graph_store() -> GraphStore | None:
+    global _GLOBAL_GRAPH_STORE
     if not graph_enabled():
         return None
+    if _GLOBAL_GRAPH_STORE is not None:
+        return _GLOBAL_GRAPH_STORE
     try:
-        return GraphStore()
+        _GLOBAL_GRAPH_STORE = GraphStore()
+        return _GLOBAL_GRAPH_STORE
     except Exception:
         return None
+
+
+def close_graph_store() -> None:
+    global _GLOBAL_GRAPH_STORE
+    if _GLOBAL_GRAPH_STORE is not None:
+        try:
+            _GLOBAL_GRAPH_STORE.close()
+        except Exception:
+            pass
+        _GLOBAL_GRAPH_STORE = None
 
 
 def sync_graph_from_django() -> bool:

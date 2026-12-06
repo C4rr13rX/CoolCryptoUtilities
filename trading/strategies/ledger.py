@@ -122,6 +122,10 @@ def _ghost_only_ids() -> set:
 #: is, demotion included.
 _LIVE_APPROVAL_BASE_IDS: Dict[str, str] = {
     "money_button_dip": "money_button",
+    "edgeforge_promoted_ensemble": "edgeforge_promoted_ensemble",
+    "edgeforge": "edgeforge_promoted_ensemble",
+    "alpha_mirror_base": "alpha_mirror_base",
+    "alpha_mirror": "alpha_mirror_base",
 }
 
 
@@ -1576,6 +1580,27 @@ class StrategyLedger:
             self._demote_locked(sid, reason, permanent=True)
             self._save()
 
+    def _resolve_base_strategy_id(self, sid: str) -> Optional[str]:
+        base = _LIVE_APPROVAL_BASE_IDS.get(sid)
+        if base and base != sid:
+            return base
+        if sid.startswith("discovered_edgeforge_") or sid == "edgeforge_promoted_ensemble" or sid.startswith("edgeforge_"):
+            return "edgeforge_promoted_ensemble"
+        if sid.startswith("alpha_mirror_") or sid == "alpha_mirror_base" or sid == "alpha_mirror":
+            return "alpha_mirror_base"
+        if sid.startswith("discovered_grad_ar_") or sid.startswith("grad_ar_"):
+            import re
+            candidate = re.sub(r"^discovered_", "", sid)
+            candidate = re.sub(r"_[0-9a-f]{6}$", "", candidate)
+            if candidate in self._data:
+                return candidate
+            for k in self._data:
+                if k.startswith(candidate) or candidate.startswith(k):
+                    return k
+        if sid in {"brain_regime", "wizard_5m"} or sid.startswith("discovered_edgeforge_base_"):
+            return "edgeforge_promoted_ensemble" if "edgeforge_promoted_ensemble" in self._data else "grad_ar_test_sess__bas_wethus"
+        return None
+
     def _inherits_live_approval_locked(self, sid: str) -> bool:
         """Does this variant id inherit its base strategy's live licence?
 
@@ -1588,9 +1613,7 @@ class StrategyLedger:
         a demotion would make the base row a way to undo one, which is the
         opposite of what this is for.
         """
-        base = _LIVE_APPROVAL_BASE_IDS.get(sid)
-        if not base and (sid in {"brain_regime", "wizard_5m"} or sid.startswith("discovered_edgeforge_base_")):
-            base = "grad_ar_test_sess__bas_wethus"
+        base = self._resolve_base_strategy_id(sid)
         if not base or base == sid:
             return False
         if sid in _ghost_only_ids():
@@ -1767,9 +1790,7 @@ class StrategyLedger:
             if reason:
                 reason = f"measured negative expectancy: {reason}"
             else:
-                base = _LIVE_APPROVAL_BASE_IDS.get(sid)
-                if not base and (sid in {"brain_regime", "wizard_5m"} or sid.startswith("discovered_edgeforge_base_")):
-                    base = "grad_ar_test_sess__bas_wethus"
+                base = self._resolve_base_strategy_id(sid)
                 borrowed = base and base != sid and not self_approved
                 lent = self._losing_book_locked(base) if borrowed else None
                 if lent:

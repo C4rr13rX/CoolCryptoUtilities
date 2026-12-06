@@ -3693,7 +3693,7 @@ class ProjectWorkMapperTool(Tool):
         relevant = []
         explicit_paths = {
             match.replace("\\", "/") for match in re.findall(
-                r"(?<![\w.-])([\w./\\-]+\.(?:py|ts|tsx|js|jsx|rs|go|java|cpp|c|h|php|pl|html|css|json))\b",
+                r"(?<![\w.-])([\w./\\-]+\.(?:py|ts|tsx|js|jsx|rs|go|java|cpp|c|h|php|pl|html|css|scss|sass|vue|svelte|kt|kts|xml|gradle|toml|yaml|yml|json))\b",
                 request, flags=re.IGNORECASE,
             )
         }

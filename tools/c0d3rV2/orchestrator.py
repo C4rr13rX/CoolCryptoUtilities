@@ -298,6 +298,8 @@ class Orchestrator:
             not corrective_retry
             and not self._atomic_workday
             and not self._bounded_read_only
+            and not scrutiny.get("branches")
+            and os.getenv("C0D3R_SKIP_OUTLINE_REFINER", "").strip() not in {"1", "true", "yes"}
             and is_creation_request(request)
         ):
             self.refined_outline, refined_branches = self._refine_creation_request(
@@ -1418,7 +1420,13 @@ class Orchestrator:
         # explicit protocol-repair opportunity before treating the text as a
         # conversational answer; otherwise coding branches silently terminate.
         text = (raw or "").strip()
-        if text:
+        is_wizard_sentinel = text.lower().startswith((
+            "[wizard-brain unavailable",
+            "[wizard-brain error",
+            "[wizard-brain oog",
+            "[wizard-brain hypothesis",
+        )) or self._is_untrained_neural_noise(text)
+        if text and not is_wizard_sentinel:
             repair_prompt = (
                 prompt
                 + "\n\nYour previous response violated the required JSON protocol:\n"
